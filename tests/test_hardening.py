@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from radio_server.api import create_app
+from radio_server.api.app import build_app
 from radio_server.api.events import Event, EventHub
 from radio_server.api.hardening import MAX_BODY_BYTES
 from radio_server.auth import AuthGate, Session, SessionState
@@ -21,6 +22,7 @@ from radio_server.backends import MockRadio
 from radio_server.config import SETTINGS, load_settings, resolve_settings
 from radio_server.config import _atomic
 from radio_server.config._atomic import write_text_atomic
+from radio_server.config.save import render_example
 from radio_server.config.secrets import load_secrets, save_secret
 from radio_server.config.spec import _HOST_ONLY_KEYS, BY_KEY
 from radio_server.dstar import dsrp
@@ -148,6 +150,37 @@ def test_a_half_configured_radio_is_refused_not_silently_dropped(client, tmp_pat
     resp = client.patch("/settings", headers=AUTH, json={"values": {"kv4p.squelch": 3}})
     assert resp.status_code == 200
     assert load_settings(tmp_path / "radio.toml").get("kv4p.squelch") == 3
+
+
+def test_a_fresh_install_from_the_shipped_example_boots_and_saves(tmp_path):
+    cfg = tmp_path / "radio.toml"
+    cfg.write_text(render_example())
+    app = build_app(
+        load_settings(cfg), make_secrets(api_token=TOKEN),
+        config_path=cfg, secrets_path=tmp_path / "radio-secrets.toml",
+    )
+    client = TestClient(app)
+    listed = client.get("/radio/backends", headers=AUTH)
+    assert listed.status_code == 200
+    assert "uvk5" not in {b["name"] for b in listed.json()["backends"]}
+    resp = client.patch("/settings", headers=AUTH, json={"values": {"station.cw_wpm": 25}})
+    assert resp.status_code == 200
+    assert load_settings(cfg).get("station.cw_wpm") == 25
+
+
+def test_the_selected_radio_still_fails_loud_when_incomplete():
+    settings = resolve_settings({"server.backend": "uvk5", "uvk5.tot": 60})
+    with pytest.raises(RuntimeError, match="uvk5"):
+        build_app(settings, make_secrets(api_token=TOKEN))
+
+
+def test_completing_a_half_written_block_keeps_its_other_values(client, tmp_path):
+    client.app.state.settings = resolve_settings({"uvk5.tot": 60})
+    resp = client.patch("/settings", headers=AUTH, json={
+        "values": {"uvk5.serial_port": "/dev/ttyACM0", "uvk5.frequency": 146_520_000}
+    })
+    assert resp.status_code == 200
+    assert load_settings(tmp_path / "radio.toml").get("uvk5.tot") == 60
 
 
 # --- credentials -----------------------------------------------------------------------------

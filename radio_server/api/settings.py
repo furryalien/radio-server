@@ -221,7 +221,9 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
             # Only declared backends' keys: an undeclared one's defaults read as `is_set`, and
             # carrying them would declare it — a phantom switch target, and a 500 from
             # `/radio/backends` for one with required keys. `/radio/select` has the same filter.
-            configured = current.configured_backend_names()
+            # A group being patched is carried too, so completing a half-written block keeps the rest.
+            patched = {BY_KEY[key].group for key in patch}
+            configured = current.configured_backend_names() | patched
             base = {
                 spec.key: current.get(spec.key)
                 for spec in SETTINGS
@@ -241,7 +243,7 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
             for spec in SETTINGS:
                 if (
                     spec.required
-                    and spec.group in BACKEND_BLOCK_GROUPS & new.configured_backend_names()
+                    and spec.group in BACKEND_BLOCK_GROUPS & (patched | {new.get("server.backend")})
                     and not new.is_set(spec.key)
                 ):
                     raise _bad_request(f"{spec.key!r} must be set too, or {spec.group} cannot be used")

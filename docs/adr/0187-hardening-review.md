@@ -45,6 +45,14 @@ offered both as switch targets, and made `GET /radio/backends` answer `500` unti
 backend whose required keys are missing is a `400` naming the missing one; it used to report success
 and save nothing. Blocks already written by an earlier save are left alone: delete any you do not use.
 
+### A fresh install did not boot
+
+`radio.toml.example` holds a `[uvk5]` block with its required keys commented out. The block's presence
+declared the backend, so startup validated it and stopped with `uvk5.frequency is not set`, even on the
+mock backend. An inactive block missing a required key is now treated as not configured, and logged.
+The selected backend still fails loud. The cost: a forgotten key in a spare radio's block removes it
+from the switch list with a log line, not a refusal to start.
+
 ### Credentials
 
 - A non-ASCII bearer token or code raised inside `compare_digest` and returned a `500`. It is a `401`.

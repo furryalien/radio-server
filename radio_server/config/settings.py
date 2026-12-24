@@ -11,6 +11,7 @@ at use.
 
 from __future__ import annotations
 
+import logging
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -56,6 +57,8 @@ MUMBLE_SERVERS_KEY = "servers"
 #: a list of tables the flat schema cannot model, so `_flatten` peels it off and `load_dvap_modules`
 #: reads it separately.
 DVAP_MODULES_KEY = "modules"
+
+log = logging.getLogger(__name__)
 
 #: Top-level TOML table reserved for the ``[[presets]]`` channel-preset list (ADR 0115) — named
 #: host-side ``{frequency, tone?, mode}`` tuning entries. Like ``[services]`` it is a *top-level* list
@@ -215,7 +218,16 @@ def resolve_settings(
         for group in BACKEND_BLOCK_GROUPS
         if any(key == group or key.startswith(f"{group}.") for key in raw)
     }
-    configured = frozenset(present | {values["server.backend"]})
+    # An inactive block missing a REQUIRED key cannot be built, so it is not a switch target — the
+    # shipped example is exactly that (`[uvk5]` with its required keys commented out), and counting it
+    # stopped a fresh install from booting (ADR 0187). The active backend still fails loud.
+    incomplete = {
+        s.key.split(".", 1)[0] for s in SETTINGS if s.required and values[s.key] is UNSET_REQUIRED
+    }
+    skipped = (present & incomplete) - {values["server.backend"]}
+    if skipped:
+        log.info("not configured (a required setting is unset): %s", ", ".join(sorted(skipped)))
+    configured = frozenset((present - skipped) | {values["server.backend"]})
     return Settings(values, extra=extra, configured_backends=configured)
 
 
