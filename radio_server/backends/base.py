@@ -83,6 +83,9 @@ class Capability(StrEnum):
     #: ``docs/api.md``. The reverse cannot happen; if you see it, this server has a bug.
     SET_BROADCAST_FM = "set_broadcast_fm"
     SET_POWER = "set_power"
+    #: Read and change the radio's **own menu settings** — squelch, mic gain and so on (ADR 0189).
+    #: Not the server's settings, which live in ``radio.toml`` behind ``/settings``.
+    RADIO_SETTINGS = "radio_settings"
     SCAN = "scan"
 
 
@@ -103,6 +106,7 @@ CAT_CAPS: frozenset[Capability] = frozenset(
         Capability.CLEAR_BROADCAST_FM,
         Capability.SET_BROADCAST_FM,
         Capability.SET_POWER,
+        Capability.RADIO_SETTINGS,
         Capability.SCAN,
     }
 )

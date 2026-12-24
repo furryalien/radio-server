@@ -1,6 +1,25 @@
 # Handoff
 
-## The memory tuner knew one radio (2026-12-24, latest)
+## Repeaters, edited in the browser (2026-12-24, latest)
+
+ADR 0190, branch `adr-0187-hardening-review`. **Settings → Channels and repeaters** adds, changes,
+reorders and removes `[[presets]]` through `GET`/`PUT /settings/presets`. A save is live at once.
+Presets gain a `notes` field. **Older versions refuse to start on a `radio.toml` that has `notes`.**
+
+**Not yet done on a radio:** opening a real repeater (offset and tone on the air).
+
+## The radio's own settings, in the browser (2026-12-24)
+
+ADR 0189, branch `adr-0187-hardening-review`. A **Radio settings** card reads and changes eleven of a
+classic UV-K5's menu settings through `GET`/`PATCH /radio/settings`. Only with `uvk5_tuner = "eeprom"`
+on F4HWN 4.x. Saving restarts the radio.
+
+**Behaviour change:** with any `baofeng` tuner, a live key-up during a retune is now refused (409)
+instead of racing it, and a clip waits for the retune.
+
+**Not yet done on a radio:** a real read or save. Tested against a simulated radio only.
+
+## The memory tuner knew one radio (2026-12-24)
 
 ADR 0188, branch `adr-0187-hardening-review`. `uvk5_tuner = "eeprom"` wrote V3 addresses whatever radio
 was attached. It now picks the layout from the reported firmware (F4HWN 4.x classic, 5.x V3) and

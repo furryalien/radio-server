@@ -55,7 +55,9 @@ from ..base import (
 )
 from . import frames as f
 from .transport import Uvk5Closed, Uvk5Timeout
+from . import radio_settings
 from .vfo import (
+    CLASSIC_LAYOUT,
     FIRMWARE_POWER,
     HZ_PER_UNIT,
     VFO_RECORD_LEN,
@@ -905,6 +907,10 @@ class EepromTuner:
         self._layout: MemoryLayout | None = None
 
     def capabilities(self) -> frozenset[Capability]:
+        # Offered until a handshake shows a radio whose settings live at addresses this server does
+        # not know, then withdrawn (ADR 0189).
+        if self._layout is None or self._layout is CLASSIC_LAYOUT:
+            return TUNING_CAPS | {Capability.RADIO_SETTINGS}
         return TUNING_CAPS
 
     def set_modulation(self, modulation: str) -> bool:
@@ -1164,6 +1170,60 @@ class EepromTuner:
         body is load-bearing; `tests/test_uvk5_tuner.py` asserts no `Reset` leaves this method.
         """
         return
+
+
+    # -- the radio's own settings (ADR 0189) ----------------------------------------------
+
+    def _settings_blocks(self) -> dict[int, bytes]:
+        self._session_ok = False
+        self._hello()
+        if self._layout is not CLASSIC_LAYOUT:
+            # Known for the classic radio only. A 501 rather than a guess at the V3's addresses.
+            raise UnsupportedCapability(Capability.RADIO_SETTINGS)
+        return {base: self._read(base, f.EEPROM_CHUNK) for base in radio_settings.SETTINGS_BLOCKS}
+
+    @staticmethod
+    def _decode_settings(blocks: dict[int, bytes]) -> dict[str, int]:
+        return radio_settings.decode(lambda address: blocks[address & ~7][address & 7])
+
+    def read_settings(self) -> dict[str, int]:
+        """The settings as the radio holds them. Mutes its transmitter for six seconds."""
+        try:
+            return self._decode_settings(self._settings_blocks())
+        finally:
+            self.tx_ready_at = time.monotonic() + SERIAL_TX_LOCKOUT_S
+
+    def write_settings(self, values: dict[str, int]) -> dict[str, int]:
+        """Store ``values``, verify them, and restart the radio so it uses them.
+
+        The restart is not optional: the firmware reads these at boot, and its own menu writes every
+        setting back from RAM, so a stored value it has not loaded would be lost to the next key press.
+        """
+        radio_settings.validate(values)
+        try:
+            before = self._settings_blocks()
+            changed = radio_settings.encode(before, values)
+            if not changed:
+                return self._decode_settings(before)
+            for base, data in changed.items():
+                self._write(base, data)
+            for base, data in changed.items():
+                if self._read(base, f.EEPROM_CHUNK) != data:
+                    raise TuneError(
+                        f"the radio did not store the setting at {base:#06x}; it was not restarted"
+                    )
+            self._tp.send(f.Reset())
+            self._sleep(self.REBOOT_SETTLE_S)
+            self._session_ok = False
+            self._hello(attempts=self.REBOOT_HELLO_ATTEMPTS)
+            after = self._decode_settings(self._settings_blocks())
+            wrong = [k for k, v in values.items() if after[k] != v]
+            if wrong:
+                raise TuneError(f"after restarting, the radio does not hold: {', '.join(wrong)}")
+            logger.info("uvk5: stored radio settings %s and restarted it", dict(values))
+            return after
+        finally:
+            self.tx_ready_at = time.monotonic() + SERIAL_TX_LOCKOUT_S
 
 
 class HybridTuner:

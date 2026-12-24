@@ -103,11 +103,18 @@ export function makeClient(token) {
     // `{applied, skipped, status}`; it 404s (unknown name) / 409s (mid-TX) / 422s (out of band) as a
     // generic ApiError and 501s (audio-only backend) as Unsupported("set_frequency"), like /frequency.
     presets: () => request("GET", "/presets"),
+    // The channel list as stored, and a whole-list replace that takes effect at once (ADR 0190).
+    presetList: () => request("GET", "/settings/presets"),
+    savePresetList: (presets) => request("PUT", "/settings/presets", { presets }),
     applyPreset: (name) => request("POST", "/presets/apply", { name }),
     // Store tuned channels on the radio, or tune instantly and let it forget (ADR 0145). Only a
     // UV-K5 on the hybrid tuner has the choice; everything else 501s as Unsupported, which is why
     // the control renders off `status.tune_persist != null` rather than being tried and caught.
     broadcastFm: (body) => request("POST", "/broadcast-fm", body),
+    // The radio's OWN menu settings (ADR 0189), not the server's. Reading blocks transmit for about
+    // six seconds; saving restarts the radio and takes about fifteen.
+    radioSettings: () => request("GET", "/radio/settings"),
+    updateRadioSettings: (values) => request("PATCH", "/radio/settings", { values }),
     tunePersist: (on) => request("POST", "/tuning/persist", { on }),
     // Scan is async (ADR 0028): POST /scan starts a background scan (409 if one is already running),
     // POST /scan/stop ends it. The live phase and running state come over /events.

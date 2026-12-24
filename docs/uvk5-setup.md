@@ -21,6 +21,11 @@ the reported version first and **refuses any firmware it does not know**, includ
 Its cost is speed: writing a channel into the radio's memory takes a soft reset, and the firmware
 mutes the transmitter for six seconds after any memory conversation.
 
+On a **classic** radio, Path A also adds a **Radio settings** card to the Settings screen for squelch,
+mic gain, the radio's own transmit time-out and similar. Press **Read from radio** to load it. Saving
+restarts the radio (about 15 seconds). VOX and the transmit band lock are left to the radio's own menu
+([ADR 0189](adr/0189-the-radios-own-settings.md)).
+
 **Path B is what a repeater station wants** — instant retune and transmit-power control. It needs the
 custom firmware below.
 

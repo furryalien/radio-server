@@ -210,7 +210,13 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
       />
 
       {view === "settings" ? (
-        <SettingsView client={client} onAuthError={onAuthError} onReauth={onReauth} />
+        <SettingsView
+          client={client}
+          onAuthError={onAuthError}
+          onReauth={onReauth}
+          radioSettings={hasCap("radio_settings")}
+          transmitting={state.transmitting}
+        />
       ) : (
         <>
           <section className="face">

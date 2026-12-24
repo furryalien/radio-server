@@ -9,7 +9,7 @@ never in ``radio.toml`` and never in `SETTINGS`.
 
 from __future__ import annotations
 
-from .save import render_example, save_mumble_servers, save_settings
+from .save import render_example, save_mumble_servers, save_presets, save_settings
 from .secrets import (
     DEFAULT_SECRETS_PATH,
     KNOWN_SECRETS,
@@ -56,6 +56,7 @@ __all__ = [
     "resolve_settings",
     "save_settings",
     "save_mumble_servers",
+    "save_presets",
     "render_example",
     "MUMBLE_PASSWORD_PREFIX",
     "load_secrets",

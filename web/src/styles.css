@@ -1726,3 +1726,57 @@ button.restart-btn.confirm:hover:not(:disabled) {
   font-size: 0.85em;
   opacity: 0.8;
 }
+
+/* The radio's own settings (ADR 0189) */
+.radio-settings-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 14px 24px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.radio-settings-group legend {
+  padding: 0 0 8px;
+  font-weight: 700;
+}
+.radio-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* The channel editor (ADR 0190) */
+.channel {
+  border-top: 1px solid var(--linesoft);
+  padding: 10px 0;
+}
+.channel summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.channel-name {
+  font-weight: 700;
+}
+.channel-summary {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.channel .mumble-entry-grid {
+  margin: 12px 0;
+}
+.channel select {
+  width: 100%;
+}
+.channel summary::before {
+  content: "▸";
+  color: var(--muted);
+}
+.channel[open] summary::before {
+  content: "▾";
+}

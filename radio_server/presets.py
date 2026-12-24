@@ -43,6 +43,7 @@ __all__ = [
     "POWER_LEVELS",
     "MAX_NAME_LENGTH",
     "resolve_presets",
+    "preset_table",
     "split_preset_fields",
     "apply_preset",
 ]
@@ -92,10 +93,14 @@ POWER_LEVELS: frozenset[str] = frozenset({"low", "mid", "high"})
 #: Preset names are free text (like ADR 0052 entry names), capped so a stray blob can't be a name.
 MAX_NAME_LENGTH = 64
 
+#: Free text for the operator, such as a repeater's linking numbers. Never sent to a radio (ADR 0190).
+MAX_NOTES_LENGTH = 200
+
 #: The fields a preset table may carry; anything else is a typo and fails loud (mirrors the
 #: ``[[mumble.servers]]`` ``_KNOWN_FIELDS`` discipline in ``link/entries.py``).
 _KNOWN_FIELDS = frozenset(
-    {"name", "frequency", "tx_frequency", "tx_tone", "rx_tone", "mode", "modulation", "power"}
+    {"name", "frequency", "tx_frequency", "tx_tone", "rx_tone", "mode", "modulation", "power",
+     "notes"}
 )
 
 #: Renamed fields kept only so the old spelling fails with the rewrite instead of "unknown field"
@@ -137,6 +142,8 @@ class Preset:
     #: inherit whatever the operator last chose. Say it on the channels where it matters — a
     #: repeater you can hit with a whisper, or a machine on the far side of the county.
     power: str | None = None
+    #: The operator's own remark. Shown, never applied.
+    notes: str = ""
 
     @property
     def offset(self) -> int | None:
@@ -200,9 +207,20 @@ def resolve_presets(raw: Sequence[Mapping] | None) -> tuple[Preset, ...]:
                 power=_coerce_power(table.get("power"), name),
                 mode=_coerce_mode(table.get("mode"), name),
                 modulation=_coerce_modulation(table.get("modulation"), name),
+                notes=_coerce_notes(table.get("notes"), name),
             )
         )
     return tuple(presets)
+
+
+def preset_table(preset: Preset) -> dict:
+    """``preset`` as the TOML table to persist, defaults left out. Inverse of `resolve_presets`."""
+    defaults = Preset(name="", frequency=0)
+    return {
+        field: value
+        for field, value in vars(preset).items()
+        if field in ("name", "frequency") or value != getattr(defaults, field)
+    }
 
 
 #: The preset field → the `Capability` a backend must advertise to honour it. Frequency is the anchor
@@ -384,6 +402,14 @@ def _coerce_tone(raw: object, name: str, field: str) -> float | None:
             f"(one of {min(CTCSS_TONES)}-{max(CTCSS_TONES)} Hz, EIA 38-tone set)"
         )
     return tone
+
+
+def _coerce_notes(raw: object, name: str) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or len(raw.strip()) > MAX_NOTES_LENGTH:
+        raise RuntimeError(f"[[presets]] {name}: notes must be text of at most {MAX_NOTES_LENGTH} characters")
+    return raw.strip()
 
 
 def _coerce_mode(raw: object, name: str) -> str:

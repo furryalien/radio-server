@@ -54,6 +54,7 @@ from .base import (
     WireStats,
     refuse_if_deafened,
 )
+from .uvk5 import radio_settings
 from .uvk5.tuner import SERIAL_TX_LOCKOUT_S, TuneBusy, TuneError, Uvk5Tuner
 from .uvk5.vfo import DEFAULT_POWER, PowerLevel, VfoImage
 from .soundcard import (
@@ -98,6 +99,10 @@ DOCK_BAUD = 38400
 #: The ceiling is sanity-checked against a delay the key-up path already accepts: it is a twentieth
 #: of `SERIAL_TX_LOCKOUT_S`, the six seconds `_await_tx_lockout` will sit through for the firmware.
 KEY_UP_WIRE_DRAIN_S = 0.3
+
+#: How long a clip waits for the radio's memory to be free (ADR 0189). A settings change with its
+#: restart takes about fifteen seconds; a retune about fourteen.
+RADIO_MEMORY_WAIT_S = 30.0
 
 
 class TunerMode(StrEnum):
@@ -365,6 +370,9 @@ class AiocBaofeng:
         # and NEVER across I/O — the objection to a lock on the keying path is about one that can
         # block a key-up behind the wire, which this cannot.
         self._wire_lock = threading.Lock()
+        #: Held by whatever uses or may restart the radio through its memory: settings, a memory-tuner
+        #: retune, and a key-up until the line is asserted. One of them at a time (ADR 0189).
+        self._settings_lock = threading.Lock()
         self._key_ups = 0
         self._wire_busy_at_key_up = 0
         self._key_ups_with_wire_traffic = 0
@@ -1112,7 +1120,7 @@ class AiocBaofeng:
         """
         return self._transmitting or self._keying > 0
 
-    def _key_on(self) -> None:
+    def _key_on(self, *, wait_for_radio_s: float = 0.0) -> None:
         """Open the playback stream, start its pacer, assert the PTT line, queue the TX lead-in.
 
         Ordering is an RF-safety invariant. The stream opens FIRST: if opening the audio device
@@ -1142,6 +1150,17 @@ class AiocBaofeng:
         # exchange in flight across the DTR assert and the station radiates NOTHING, 0 of 81
         # carrier polls at the witness against 48 of 83 without it. Everything from here to the
         # assert must run with the wire reserved, so the reservation cannot sit further down.
+        #
+        # Before that, the radio itself: it may be restarting to take new settings, and a key-up
+        # into a restart radiates nothing while this server believes it transmitted (ADR 0189).
+        if not self._settings_lock.acquire(timeout=wait_for_radio_s):
+            raise TuneBusy("the radio's memory is being read or changed; try again in a moment")
+        try:
+            self._key_on_exclusive()
+        finally:
+            self._settings_lock.release()
+
+    def _key_on_exclusive(self) -> None:
         self._reserve_the_wire()
         try:
             # The frames below still block for the wire without a bound of their own, and that was
@@ -1263,7 +1282,9 @@ class AiocBaofeng:
         # wait for the pacer to drain the lead-in + clip before dropping the key.
         byte_rate = CANONICAL_FORMAT.rate * CANONICAL_FORMAT.frame_bytes
         duration = (self._lead_bytes + len(audio.samples)) / byte_rate
-        self._key_on()
+        # A clip waits for a settings change to finish: it may be the station ID, and late is legal
+        # where missing is not. Live PTT is refused instead, so it cannot key after being released.
+        self._key_on(wait_for_radio_s=RADIO_MEMORY_WAIT_S)
         try:
             pacer = self._pacer
             if pacer is not None:
@@ -1449,10 +1470,39 @@ class AiocBaofeng:
             # Retuning mid-over would move the carrier out from under the audio, and on the EEPROM
             # path would reboot the radio while it is keyed. Refuse; the caller retries.
             raise RuntimeError("refusing to retune while transmitting")
-        image = self._pending
-        self._tuner.apply(image)
-        self._tuned = image
-        self._pending = None
+        if not self._settings_lock.acquire(blocking=False):
+            raise TuneBusy("the radio is being keyed, or its memory is in use; try again in a moment")
+        try:
+            image = self._pending
+            self._tuner.apply(image)
+            self._tuned = image
+            self._pending = None
+        finally:
+            self._settings_lock.release()
+
+    # --- the radio's own settings (ADR 0189) -----------------------------------
+
+    def _with_settings(self, operation):
+        if Capability.RADIO_SETTINGS not in self.capabilities():
+            raise UnsupportedCapability(Capability.RADIO_SETTINGS)
+        if not self._settings_lock.acquire(blocking=False):
+            raise TuneBusy("the radio's settings are already being read or changed")
+        try:
+            # After taking the lock, so a key-up either sees it or is seen here.
+            if self._transmitting:
+                raise TuneBusy("cannot reach the radio's settings while transmitting")
+            return radio_settings.describe(operation())
+        finally:
+            self._settings_lock.release()
+
+    def radio_settings(self) -> list[dict]:
+        """The radio's own menu settings. Reading them mutes the transmitter for six seconds."""
+        return self._with_settings(lambda: self._tuner.read_settings())
+
+    def set_radio_settings(self, values) -> list[dict]:
+        """Change some of them. Restarts the radio when anything differs."""
+        radio_settings.validate(values)
+        return self._with_settings(lambda: self._tuner.write_settings(values))
 
     def reboot_radio(self) -> None:
         """Soft-reset the UV-K5 on the other end of the dock. Bench affordance (ADR 0144).

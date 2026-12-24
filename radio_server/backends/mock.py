@@ -24,6 +24,7 @@ from .base import (
     refuse_if_deafened,
 )
 from ..audio import CANONICAL_FORMAT
+from .uvk5 import radio_settings
 # The pure wire codec, imported for its ONE validator: `SetBroadcastFm` is where
 # "refuse, never round" lives, and a second copy of the 100 kHz raster in this file is a
 # copy that drifts. `frames` imports nothing and the `uvk5` package __init__ is docs only.
@@ -73,6 +74,7 @@ class MockRadio:
         broadcast_fm_hz: int = 103_200_000,
     ):
         self.supports_cat = supports_cat
+        self._radio_settings = radio_settings.decode(lambda _address: 0xFF)
         #: Seeds the second receiver already running — the state a server walks into after a crash
         #: mid-broadcast-FM, since the firmware persists it to flash behind the host (ADR 0157).
         #: Left as a knob rather than a fixture so the API/UI cycles that follow can drive the
@@ -245,6 +247,18 @@ class MockRadio:
 
     def capabilities(self) -> frozenset[Capability]:
         return FULL_CAPS if self.supports_cat else SHARED_CAPS
+
+    # --- the radio's own settings (ADR 0189) ----------------------------------
+
+    def radio_settings(self) -> list[dict]:
+        self._require_cat(Capability.RADIO_SETTINGS)
+        return radio_settings.describe(self._radio_settings)
+
+    def set_radio_settings(self, values) -> list[dict]:
+        self._require_cat(Capability.RADIO_SETTINGS)
+        radio_settings.validate(values)
+        self._radio_settings.update(values)
+        return radio_settings.describe(self._radio_settings)
 
     # --- CAT surface (V71-only) ----------------------------------------------
 

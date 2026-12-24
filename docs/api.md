@@ -53,8 +53,8 @@ Returns the capabilities the current backend advertises, as a sorted JSON string
 ```
 
 A full-CAT backend additionally lists `clear_broadcast_fm`, `scan`, `set_broadcast_fm`,
-`set_channel`, `set_frequency`, `set_mode`, `set_modulation`, `set_power`, `set_split`, `set_tone` —
-the ten members of `CAT_CAPS`. Real backends advertise a subset: the `uvk5` and `kv4p` backends have `scan`
+`radio_settings`, `set_channel`, `set_frequency`, `set_mode`, `set_modulation`, `set_power`,
+`set_split`, `set_tone` — the eleven members of `CAT_CAPS`. Real backends advertise a subset: the `uvk5` and `kv4p` backends have `scan`
 but not `set_power`, the `baofeng` backend with a UV-K5 tuner has `set_power` but not `scan`, and
 `set_modulation` needs both F7 firmware **and** a `setvfo`/`hybrid` tuner — a `baofeng` on the
 stock-firmware `eeprom` tuner has every other tuning capability and not that one. Use this to decide
@@ -663,6 +663,8 @@ tuning routes above.
 | --- | --- | --- | --- |
 | `GET` | `/presets` | — | — (always 200) |
 | `POST` | `/presets/apply` | `{"name": "<str>"}` | `set_frequency` |
+| `GET` | `/settings/presets` | — | — (always 200) |
+| `PUT` | `/settings/presets` | `{"presets": [...]}` | — |
 
 **`GET /presets`** — lists the configured presets and, per entry, which fields the **current** backend
 can honour. Always **`200`** (an empty list when none are configured); no state change.
@@ -671,6 +673,7 @@ can honour. Always **`200`** (an empty list when none are configured); no state 
 { "presets": [
   { "name": "W0CRA 145.46", "frequency": 145460000, "tx_frequency": 144860000,
     "offset": -600000, "tx_tone": 107.2, "rx_tone": 107.2, "mode": "FM",
+    "modulation": "FM", "power": null, "notes": "",
     "honoured": ["set_frequency", "set_split", "set_mode", "set_tone"],
     "unsupported": [{"field": "rx_tone", "capability": "",
                      "reason": "rx tone squelch is not implemented (v1); RSSI squelch gates receive"}] }
@@ -728,6 +731,13 @@ On success it pushes a `status` event on `/events`, exactly like the tuning rout
   still be out of band for a particular backend).
 
 A running scan is stopped first (the scan owns tuning), then the preset is applied.
+
+**`GET` / `PUT /settings/presets`** (ADR 0190) — the list as stored in `radio.toml`, for editing. `GET`
+also returns `choices`: the tones, bandwidths, demodulators and power levels a preset may use. `PUT`
+replaces the **whole** list, so send back every entry you want to keep. A bad entry is a **`400`**
+naming it, and nothing is written. Unlike the other settings, a saved list is live at once
+(`"apply": "live"`); no restart is needed. Fields are those of `[[presets]]`; `null` means unset.
+`notes` is free text of up to 200 characters, shown to the operator and never sent to a radio.
 
 **`POST /mode`** — body `{"mode": "FM" | "NFM"}`, case-insensitive. Sets the channel **bandwidth**,
 wide (`FM`) or narrow (`NFM`), returns the full `RadioStatus` and pushes a `status` event. The value
@@ -1222,6 +1232,31 @@ returns the cached block rather than an error.
 `dvap` event carrying the **confirmed** post-refresh state — this link state is read back from the
 gateway, so it is trustworthy in a way the module-A D-STAR link is not.
 
+### `GET /radio/settings` and `PATCH /radio/settings` (ADR 0189)
+
+The radio's **own** menu settings, such as squelch and mic gain, stored in the radio. Not `/settings`,
+which edits this server's `radio.toml`. Available on `baofeng` with `uvk5_tuner = "eeprom"` and a
+classic UV-K5/K6 on F4HWN 4.x; everything else answers **`501`** naming `radio_settings`. The
+capability is advertised until the first contact shows a different radio, then withdrawn.
+
+`GET` returns each setting with its current value and every value it accepts:
+
+```json
+{"settings": [{"key": "squelch", "group": "Receive", "label": "Squelch", "description": "...",
+               "value": 2, "options": [{"value": 0, "label": "0 (always open)"}, "..."]}]}
+```
+
+**Reading is not free.** The radio ignores PTT for six seconds afterwards, so read on request and do
+not poll.
+
+`PATCH` with `{"values": {"squelch": 3}}` stores the values, checks them, restarts the radio so it uses
+them, and returns the same body as `GET`. It takes about 15 seconds, or less if nothing differs. An
+unknown key or value is a **`422`** and nothing is written.
+
+Both answer **`409`** while transmitting or while the radio's memory is already in use, and **`503`**
+if the radio does not answer or does not hold what was written. While one runs, `POST /ptt` and tuning
+are refused with `409`; `POST /transmit` waits for it to finish.
+
 ### Capability gating
 
 The load-bearing behavior of the CAT surface (guardrail 3): rather than silently no-op'ing an
@@ -1243,10 +1278,11 @@ POST /frequency        (on an audio-only backend)
 
 (FastAPI wraps `HTTPException.detail`, hence the outer `detail` key.) The `capability` value is one
 of `set_frequency`, `set_channel`, `set_split`, `set_tone`, `set_mode`, `set_modulation`,
-`set_power`, `scan`. Reachable from ten handlers: `/frequency`, `/split`, `/channel`, `/tone`,
-`/mode`, `/modulation`, `/power`, `/scan`, `/scan/stop` and `/presets/apply`.
+`set_power`, `radio_settings`, `scan`. Reachable from twelve handlers: `/frequency`, `/split`,
+`/channel`, `/tone`, `/mode`, `/modulation`, `/power`, `/radio/settings` (both methods), `/scan`,
+`/scan/stop` and `/presets/apply`.
 
-`clear_broadcast_fm` is the ninth member of `CAT_CAPS` and is deliberately **not** in that list: it
+`clear_broadcast_fm` is also a member of `CAT_CAPS` and is deliberately **not** in that list: it
 has no route, so it never appears in a 501 body. It is advertised on `GET /capabilities` to say what
 a radio has proved it can do, not to gate a request (ADR 0157).
 
@@ -1306,12 +1342,12 @@ All of them are token-gated like the rest of the API (`401` without a valid bear
 | Code | When |
 | --- | --- |
 | `200` | Success. |
-| `400` | `PATCH /settings` with an invalid value, unknown key, a host-only key, a secret key, or an empty `values` map (body names it); `PUT /settings/mumble-servers` and `POST /settings/mumble-servers/{name}/password` on a validation failure; `POST /radio/select` when the resulting settings are invalid. |
+| `400` | `PATCH /settings` with an invalid value, unknown key, a host-only key, a secret key, or an empty `values` map (body names it); `PUT /settings/presets` with an entry that is not valid; `PUT /settings/mumble-servers` and `POST /settings/mumble-servers/{name}/password` on a validation failure; `POST /radio/select` when the resulting settings are invalid. |
 | `401` | Missing/invalid bearer token (`WWW-Authenticate: Bearer`). |
 | `404` | `POST /link` or `POST /settings/mumble-servers/{name}/password` with an unknown entry (name or slug); `POST /presets/apply` with an unknown preset name; `POST /dvap/link` and `POST /dvap/unlink` with an unknown module. |
-| `409` | `POST /scan` while a scan is already running (one scan at a time); `POST /presets/apply`, `POST /modulation`, `POST /tuning/persist` and `POST /diagnostics/reboot-radio` while transmitting (refused mid-TX); `POST /broadcast-fm` `on`/`tune` while transmitting, **and** whenever the radio itself answers `ERR_TX` or `ERR_OFF` — a courtesy refusal from a radio that replied is a conflict, not an unavailability, and would otherwise be a 503 purely by inheritance (ADR 0164); `POST /dstar/link` and `POST /dstar/unlink` mid-over; `POST /radio/select` on a backend with no configuration block; and `POST /mode`, `POST /tone` and `POST /split` on a station with no frequency set — a well-formed request the station is not ready for, which is a state conflict in exactly the same sense and answered `422` until ADR 0173. Since ADR 0174 `POST /ptt` and `POST /transmit` join them on a `uvk5` whose synthesiser does not read back a frequency: the host owns the tuning there, so it will not key a transmitter it cannot say the frequency of. Those two flavours of 409 differ in what the client does next, and the `detail` says which: a **busy** refusal clears on its own, so wait and resend unchanged; a **not-ready** refusal never does, so make the call it names (`POST /frequency`) and then resend unchanged. |
+| `409` | `POST /scan` while a scan is already running (one scan at a time); `POST /presets/apply`, `POST /modulation`, `POST /tuning/persist` and `POST /diagnostics/reboot-radio` while transmitting (refused mid-TX); `GET` and `PATCH /radio/settings` while transmitting or while the radio's memory is in use; `POST /broadcast-fm` `on`/`tune` while transmitting, **and** whenever the radio itself answers `ERR_TX` or `ERR_OFF` — a courtesy refusal from a radio that replied is a conflict, not an unavailability, and would otherwise be a 503 purely by inheritance (ADR 0164); `POST /dstar/link` and `POST /dstar/unlink` mid-over; `POST /radio/select` on a backend with no configuration block; and `POST /mode`, `POST /tone` and `POST /split` on a station with no frequency set — a well-formed request the station is not ready for, which is a state conflict in exactly the same sense and answered `422` until ADR 0173. Since ADR 0174 `POST /ptt` and `POST /transmit` join them on a `uvk5` whose synthesiser does not read back a frequency: the host owns the tuning there, so it will not key a transmitter it cannot say the frequency of. Those two flavours of 409 differ in what the client does next, and the `detail` says which: a **busy** refusal clears on its own, so wait and resend unchanged; a **not-ready** refusal never does, so make the call it names (`POST /frequency`) and then resend unchanged. |
 | `413` | `POST /transmit` with a clip longer than the transmitter time-out; any other request body over 1 MiB (checked before the token). |
-| `422` | `/scan` with a malformed addressing plan or more than 10,000 channels; a frequency that is not positive; `POST /transmit` with empty or misframed PCM; `POST /link` connect with `entry` omitted when more than one entry is configured; `POST /presets/apply` with a frequency out of the active radio's band; `POST /split` with a transmit frequency out of band, off the tuning raster, further than a repeater offset, or crossband; `POST /frequency` and `POST /tone` on a backend `ValueError`; `POST /power` on a level that is not `low`/`mid`/`high`; `POST /mode` on anything but `FM`/`NFM` (**bandwidth**) and `POST /modulation` on anything but `FM`/`AM` (**the demodulator**) — two different settings that both spell one value `FM`, and each 422 body names which words work; `POST /broadcast-fm` on a frequency off the 100 kHz raster, a band outside 0–3, an unknown action, or the radio's own `ERR_BAND`; `POST /dstar/link` and `POST /dvap/link` on a reflector name that will not parse. A `422` on this API always means **the body is wrong** — change a value and resend. A well-formed request the station simply is not ready for is a `409`, not this (ADR 0173); where both are true at once, on `POST /mode`, the bad value is reported first. |
+| `422` | `PATCH /radio/settings` with an unknown key or value; `/scan` with a malformed addressing plan or more than 10,000 channels; a frequency that is not positive; `POST /transmit` with empty or misframed PCM; `POST /link` connect with `entry` omitted when more than one entry is configured; `POST /presets/apply` with a frequency out of the active radio's band; `POST /split` with a transmit frequency out of band, off the tuning raster, further than a repeater offset, or crossband; `POST /frequency` and `POST /tone` on a backend `ValueError`; `POST /power` on a level that is not `low`/`mid`/`high`; `POST /mode` on anything but `FM`/`NFM` (**bandwidth**) and `POST /modulation` on anything but `FM`/`AM` (**the demodulator**) — two different settings that both spell one value `FM`, and each 422 body names which words work; `POST /broadcast-fm` on a frequency off the 100 kHz raster, a band outside 0–3, an unknown action, or the radio's own `ERR_BAND`; `POST /dstar/link` and `POST /dvap/link` on a reflector name that will not parse. A `422` on this API always means **the body is wrong** — change a value and resend. A well-formed request the station simply is not ready for is a `409`, not this (ADR 0173); where both are true at once, on `POST /mode`, the bad value is reported first. |
 | `501` | CAT endpoint on a backend lacking that capability (body names it) — except `POST /tuning/persist` and `POST /diagnostics/reboot-radio`, whose `detail` is a plain string. |
 | `503` | No controller configured (`POST /controller`, `/services/{digit}`, `/auth/session`); no Mumble link configured or the `mumble` extra missing (`POST /link`); `server.restart_command` unset (`POST /server/restart`); every `/dstar/*` and `/dvap/*` route when that feature is unconfigured, and `/dstar/link` when the DV Dongle is held by another process; `POST /radio/select` when the switch failed and rolled back; `POST /modulation` when the radio does not confirm it (switched off, or pre-F7 firmware); `POST /ptt` and `POST /transmit` when the radio is on AM and refuses its own PTT path, **and** when the radio's second receiver is running so the station cannot hear its own channel (ADR 0158). Those last two are different faults with different remedies and deliberately different messages — the AM one names the demodulator and sends you to `POST /modulation`, the broadcast-FM one names the second receiver and sends you to `POST /broadcast-fm` or the radio's EXIT key. *(That sentence used to end "plus a restart". ADR 0161 dropped the latch and ADR 0164 added the route; neither is required any more.)* Also `POST /broadcast-fm` when the radio never answers at all. |
 

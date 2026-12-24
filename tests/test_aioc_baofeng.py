@@ -7,6 +7,7 @@ bottom exercises real enumeration + a capture read (never keying — RF stays ou
 
 from __future__ import annotations
 
+import errno
 import sys
 import threading
 import time
@@ -625,7 +626,12 @@ _HW_SKIP = pytest.mark.skipif(
 def test_real_aioc_capture_reads_a_block():
     # Real device: open the AIOC card and read one block. Does NOT assert RTS/DTR — keying is
     # verified only by the interactive `python -m radio_server.doctor --key-test`, never in pytest.
-    radio = create_radio("baofeng")
+    try:
+        radio = create_radio("baofeng")
+    except OSError as exc:
+        if exc.errno == errno.EBUSY:
+            pytest.skip("the AIOC is in use, most likely by a running radio-server")
+        raise
     try:
         frame = radio.receive()
         assert frame.format == CANONICAL_FORMAT

@@ -136,7 +136,7 @@ def save_mumble_servers(servers: list[dict[str, Any]], path: str | Path) -> None
 #: Field order inside a written ``[[presets]]`` entry — reading order (where you listen, where you
 #: transmit, how), and fixed so re-running an import is byte-identical.
 _PRESET_FIELD_ORDER = (
-    "name", "frequency", "tx_frequency", "tx_tone", "rx_tone", "mode", "power",
+    "name", "frequency", "tx_frequency", "tx_tone", "rx_tone", "mode", "modulation", "power", "notes",
 )
 
 
@@ -163,19 +163,26 @@ def save_presets(presets: list[dict[str, Any]], path: str | Path, *, replace: bo
     would park the bench on a live local repeater output.
 
     Validation is the caller's job (`presets.resolve_presets`) — this only writes. ``replace=True``
-    drops any existing entries instead of merging into them.
+    drops any existing entries instead of merging into them, but an entry that keeps its name keeps
+    its comment, so an editor that never saw the comment cannot erase it.
     """
     target = Path(path)
     doc = tomlkit.parse(target.read_text(encoding="utf-8")) if target.is_file() else tomlkit.document()
 
     existing: list[dict[str, Any]] = []
-    if not replace:
-        for entry in doc.get(PRESETS_TABLE) or []:
-            row = {key: value for key, value in entry.items()}
-            comment = entry.trivia.comment.lstrip("# ").strip()
-            if comment:
-                row["comment"] = comment
-            existing.append(row)
+    for entry in doc.get(PRESETS_TABLE) or []:
+        row = {key: value for key, value in entry.items()}
+        comment = entry.trivia.comment.lstrip("# ").strip()
+        if comment:
+            row["comment"] = comment
+        existing.append(row)
+    if replace:
+        comments = {str(row.get("name", "")).casefold(): row.get("comment") for row in existing}
+        existing = []
+        presets = [
+            {"comment": comments.get(str(preset.get("name", "")).casefold()), **preset}
+            for preset in presets
+        ]
 
     merged = list(existing)
     index = {str(row.get("name", "")).casefold(): position for position, row in enumerate(merged)}
@@ -203,7 +210,10 @@ def save_presets(presets: list[dict[str, Any]], path: str | Path, *, replace: bo
         if row.get("comment"):
             entry.comment(str(row["comment"]))
         aot.append(entry)
-    doc[PRESETS_TABLE] = aot
+    if aot:
+        doc[PRESETS_TABLE] = aot
+    elif PRESETS_TABLE in doc:
+        del doc[PRESETS_TABLE]
     write_text_atomic(target, tomlkit.dumps(doc))
     return len(aot)
 
@@ -399,6 +409,8 @@ def _add_presets_table(doc: Any) -> None:
         "                Omitting it is not 'default': it means leave the station's current level",
         "                alone (baofeng.uvk5_power, or whatever the UI last set). Set it on the",
         "                channels where it matters, not on all of them.",
+        "  notes         optional, your own remark (up to 200 characters). Never sent to a radio.",
+        "These can also be edited in the browser: Settings, Channels and repeaters (ADR 0190).",
         "Importing a CHIRP CSV export writes these for you:",
         "  python -m radio_server.chirp my-channels.csv --into radio.toml",
         "Apply one with:",

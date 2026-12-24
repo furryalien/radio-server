@@ -376,7 +376,11 @@ radio; not a plain UV-5R, which has nothing to tune it with — you can name a f
 and recall one by name, handy for parking on a repeater's output frequency to monitor it from the
 browser.
 
-Each preset is a `[[presets]]` block in the settings file:
+The easiest way is the browser: **Settings → Channels and repeaters**. Type the frequency in MHz, pick
+**+** or **−**, and the usual offset is filled in. Changes work as soon as you save.
+
+Each preset is stored as a `[[presets]]` block in the settings file, which you can also edit by hand
+(restart the server afterwards):
 
 ```toml
 [[presets]]
@@ -406,6 +410,7 @@ mode = "FM"                 # FM (default) or NFM
   of every radio and every apply, and an unactionable warning beside the actionable ones is how the
   actionable ones stop being read.
 - **`mode`** — `FM` (the default) or `NFM` (narrow).
+- **`notes`** (optional) — your own remark, up to 200 characters. Never sent to the radio.
 - **`power`** (optional) — `low`, `mid` or `high`: how hard to transmit on **this** channel (ADR
   0146). Unlike every other field here, **leaving it out does not mean a default** — it means "leave
   the station's current level alone", so set it only on the channels where it matters (a repeater you

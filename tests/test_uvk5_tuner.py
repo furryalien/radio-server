@@ -816,6 +816,9 @@ def test_the_three_tuners_no_longer_advertise_the_same_set():
     eeprom = EepromTuner(FakeEepromRadio()).capabilities()
     hybrid = _hybrid(FakeHybridRadio()).capabilities()
 
+    # The radio's own settings are in its memory, which only the memory tuner reads (ADR 0189).
+    assert eeprom - setvfo == {Capability.RADIO_SETTINGS}
+    eeprom -= {Capability.RADIO_SETTINGS}
     assert setvfo - eeprom == {Capability.SET_MODULATION}
     assert hybrid == setvfo            # hybrid is setvfo plus storage, never less
     assert eeprom | {Capability.SET_MODULATION} == setvfo  # and differs in exactly that one

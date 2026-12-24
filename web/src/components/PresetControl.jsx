@@ -57,8 +57,13 @@ function nullableEqual(a, b) {
 // string the UI greys controls by, and an unhonoured field carries `capability: ""` with a `reason`.
 // So filter on that rather than on a list of field names here, which would drift.
 // Nothing is hidden — GET /presets still reports it per channel, and so do the config docs.
-export function blockingSkips(skipped) {
-  return (skipped ?? []).filter((s) => s.capability);
+//
+// One more: a radio that cannot change its demodulator is already on FM, so an FM channel lost nothing
+// (ADR 0190). An AM channel did, and still says so.
+export function blockingSkips(skipped, preset) {
+  return (skipped ?? []).filter(
+    (s) => s.capability && !(s.field === "modulation" && preset?.modulation === "FM"),
+  );
 }
 
 // Human label for a skipped field: name the capability the active backend couldn't honour.
@@ -124,11 +129,11 @@ export default function PresetControl({ client, state, hasCap, onAuthError, onUn
 
   const active = activePresetName(presets, state, hasCap);
 
-  const apply = (name) =>
+  const apply = (preset) =>
     run(async () => {
       setSkipped([]);
-      const res = await client.applyPreset(name);
-      const blocking = blockingSkips(res?.skipped);
+      const res = await client.applyPreset(preset.name);
+      const blocking = blockingSkips(res?.skipped, preset);
       if (blocking.length) setSkipped(blocking);
     });
 
@@ -179,11 +184,11 @@ export default function PresetControl({ client, state, hasCap, onAuthError, onUn
               key={p.name}
               className={`preset-btn${isActive ? " active" : ""}`}
               aria-pressed={isActive}
-              onClick={() => apply(p.name)}
+              onClick={() => apply(p)}
               disabled={pending}
               title={`Tune to ${(p.frequency / 1e6).toFixed(4)} MHz${txLeg}${
                 p.mode ? ` ${p.mode}` : ""
-              }${p.tx_tone != null ? ` · ${p.tx_tone} Hz` : ""}`}
+              }${p.tx_tone != null ? ` · ${p.tx_tone} Hz` : ""}${p.notes ? ` · ${p.notes}` : ""}`}
             >
               <span className="preset-name">{p.name}</span>
               <span className="preset-freq">{presetSubLabel(p)}</span>
@@ -194,10 +199,15 @@ export default function PresetControl({ client, state, hasCap, onAuthError, onUn
       </div>
 
       <p className="muted">
-        Tap a channel to tune. Edit channels in the settings file ([[presets]]).
+        Tap a channel to tune. Add or edit channels on the Settings screen.
         {persist !== null && ` ${PERSIST_HELP[String(persist)]}`}
       </p>
 
+      {pending && (
+        <p className="muted" role="status">
+          Working… a radio that restarts to change channel takes about 15 seconds.
+        </p>
+      )}
       {skipped.length > 0 && <div className="notice">{skipLabel(skipped)}</div>}
 
       {error && (
