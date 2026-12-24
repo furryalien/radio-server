@@ -191,6 +191,7 @@ else { Warn "the Mumble voice link isn't ready (see the message just above)" }
 Step "All set."
 Write-Host ""
 Write-Host "Start radio-server with:"
+Write-Host "    cd `"$(Get-Location)`"" -ForegroundColor Cyan
 Write-Host "    uv run python -m radio_server" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "then open http://127.0.0.1:$Port in your browser and enter the password above."

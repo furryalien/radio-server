@@ -11,6 +11,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
+from radio_server import __main__ as entrypoint
 from radio_server.api import create_app
 from radio_server.api.app import build_app
 from radio_server.api.events import Event, EventHub
@@ -275,6 +276,14 @@ def test_a_read_only_directory_falls_back_to_writing_in_place(tmp_path, monkeypa
     monkeypatch.setattr(_atomic.tempfile, "mkstemp", denied)
     write_text_atomic(path, "new")
     assert path.read_text() == "new"
+
+
+def test_starting_without_a_token_says_where_it_looked(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RADIO_API_TOKEN", raising=False)
+    with pytest.raises(SystemExit, match="no API token") as stopped:
+        entrypoint.main([])
+    assert str(tmp_path / "radio-secrets.toml") in str(stopped.value)
 
 
 # --- HTTP surface ----------------------------------------------------------------------------

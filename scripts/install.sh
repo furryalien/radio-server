@@ -224,8 +224,9 @@ fi
 step "All set."
 cat <<EOF
 
-Start radio-server with:
+Start radio-server from the project folder:
 
+    ${B}cd "$(pwd)"${R}
     ${B}uv run python -m radio_server${R}
 
 then open ${B}http://127.0.0.1:${PORT}${R} in your browser and enter the password above.

@@ -19,6 +19,8 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import shlex
+from pathlib import Path
 
 import uvicorn
 
@@ -76,6 +78,18 @@ def _tls_kwargs(settings) -> dict[str, str]:
     return {"ssl_certfile": cert, "ssl_keyfile": key}
 
 
+def _missing_token_message(secrets_path: str) -> str:
+    """Say where the token was looked for: the default path is relative to the working directory, so
+    starting from another folder looks exactly like never having set one (ADR 0187)."""
+    looked = Path(secrets_path).resolve()
+    found = "has no api_token" if looked.is_file() else "does not exist"
+    message = f"radio-server: no API token, so it will not start. {looked} {found}."
+    project = Path(__file__).resolve().parent.parent
+    if not looked.is_file() and (project / DEFAULT_SECRETS_PATH).is_file():
+        return f"{message}\nThere is one in {project}; start from there:\n\n    cd {shlex.quote(str(project))}\n"
+    return f"{message}\nSet api_token there (chmod 600), or set RADIO_API_TOKEN in the environment."
+
+
 def main(argv: list[str] | None = None) -> None:
     """Resolve settings + secrets and serve the composed app on ``server.host``/``server.port``."""
     # FIRST statement, before anything in this process can log (ADR 0165). The WebSocket sockets
@@ -116,8 +130,14 @@ def main(argv: list[str] | None = None) -> None:
     # config/secrets paths are threaded through so the settings API (ADR 0026) persists to the same
     # files this process read.
     tls = _tls_kwargs(settings)  # fails loud on a half-configured / unreadable cert (ADR 0039)
+    try:
+        app = build_app(settings, secrets, config_path=args.config, secrets_path=args.secrets)
+    except RuntimeError:
+        if secrets.get("api_token"):
+            raise
+        raise SystemExit(_missing_token_message(args.secrets)) from None
     uvicorn.run(
-        build_app(settings, secrets, config_path=args.config, secrets_path=args.secrets),
+        app,
         host=settings.get("server.host"),
         port=settings.get("server.port"),
         timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
