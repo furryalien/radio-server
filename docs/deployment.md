@@ -37,7 +37,7 @@ The Python server serves the built SPA from `server.web_dir` (default `<repo>/we
 once as part of deployment:
 
 ```sh
-cd web && npm install && npm run build     # -> web/dist/
+cd web && npm ci && npm run build     # -> web/dist/
 ```
 
 If you deploy the built bundle to a different location, point `server.web_dir` at it. An unbuilt

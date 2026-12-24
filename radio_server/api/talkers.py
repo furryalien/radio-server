@@ -33,8 +33,9 @@ from typing import Any
 
 from fastapi import WebSocket, status
 
+from ..audio import CANONICAL_FORMAT, AudioFormatMismatch
 from ..rx import AudioHub
-from ..tx import TxSlot
+from ..tx import TxSlot, parse_tx_format
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,34 @@ logger = logging.getLogger(__name__)
 #: (``mumble-relay``, ``dstar-relay``), which claim in their own loops — so this is what tells an
 #: operator reading ``/status`` whether the transmitter is held by a person or by a bridge.
 BROWSER = "browser"
+
+
+async def receive_tx_header(websocket: WebSocket, timeout: float) -> None:
+    """Receive and check the format declaration that opens every talk socket.
+
+    Anything that is not the canonical declaration — invalid JSON, a binary first message, the wrong
+    rate — is one :class:`AudioFormatMismatch`, so each endpoint's documented ``1003`` close covers
+    it. Starlette reports the first two as ``JSONDecodeError`` and ``KeyError``, which used to end
+    the handler with a traceback instead (ADR 0187).
+    """
+    try:
+        header = await asyncio.wait_for(websocket.receive_json(), timeout=timeout)
+    except (KeyError, ValueError) as exc:
+        raise AudioFormatMismatch("the first message must be a JSON format declaration") from exc
+    parse_tx_format(header)
+
+
+async def receive_pcm(websocket: WebSocket, timeout: float) -> bytes:
+    """Receive one binary frame of whole samples, or raise :class:`AudioFormatMismatch`."""
+    try:
+        data = await asyncio.wait_for(websocket.receive_bytes(), timeout=timeout)
+    except KeyError:
+        data = None
+    if data is None:
+        raise AudioFormatMismatch("expected a binary PCM frame, got a text message")
+    if len(data) % CANONICAL_FORMAT.frame_bytes:
+        raise AudioFormatMismatch(f"{len(data)} bytes is not a whole number of samples")
+    return data
 
 
 @asynccontextmanager

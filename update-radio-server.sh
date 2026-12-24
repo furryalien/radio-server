@@ -93,7 +93,9 @@ if [ -z "$UV" ]; then
 fi
 
 "$UV" sync --extra hardware --extra tts --extra mumble
-(cd web && npm install && npm run build)
+# `ci`, not `install`: exactly the locked versions, and it never rewrites package-lock.json — an edit
+# that would leave this checkout dirty and stop the next fast-forward.
+(cd web && npm ci && npm run build)
 ./restart-radio-server.sh
 
 # This project asks "which commit is that box on?" in every ADR and every bench write-up. Print it.

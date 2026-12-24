@@ -184,12 +184,17 @@ def test_the_ledger_drain_is_never_the_subscriber_the_hub_gives_up_on(tmp_path):
     log = EventLog(JsonlSink(tmp_path / "qso.jsonl"))
     app = create_app(MockRadio(), api_token=TOKEN, event_log=log)
 
-    with TestClient(app):
+    with TestClient(app) as client:
         hub = app.state.hub
         assert hub.subscriber_count == 1  # the drain task
-        # Far past the bound, in one synchronous burst the drain task never gets to run inside.
-        for _ in range(hub.stats()["queue_maxsize"] * 3):
-            hub.publish(Event(type="ptt", data={"on": False}))
+
+        def burst() -> None:
+            for _ in range(hub.stats()["queue_maxsize"] * 3):
+                hub.publish(Event(type="ptt", data={"on": False}))
+
+        # Far past the bound, in one synchronous burst the drain task never gets to run inside — so
+        # it has to run ON the loop: from this thread, `publish` lets the drain interleave (ADR 0187).
+        client.portal.call(burst)
 
         assert hub.subscriber_count == 1, "the ledger's drain was dropped for falling behind"
         assert hub.stats()["dropped_subscribers"] == 0

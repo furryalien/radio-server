@@ -1,6 +1,48 @@
 # Handoff
 
-## The witness was stale, and that was the "known" 404 (2026-08-05, latest)
+## The memory tuner knew one radio (2026-12-24, latest)
+
+ADR 0188, branch `adr-0187-hardening-review`. `uvk5_tuner = "eeprom"` wrote V3 addresses whatever radio
+was attached. It now picks the layout from the reported firmware (F4HWN 4.x classic, 5.x V3) and
+refuses anything else before touching memory.
+
+**Behaviour change on the V3:** the stored tuning step now fits the channel. It was always 12.5 kHz,
+and the firmware rounds to it, so off-grid channels such as 146.520 loaded 1.25 kHz low. Taken from
+source, **not measured on a V3**.
+
+One real tune on a classic radio (F4HWN v4.3) passed: 13.8 s, 9 bytes changed, exact read-back after
+the restart. **Next on the bench:** the frequency on the air, and a repeater offset with tone.
+
+## A hardening review (2026-12-24)
+
+ADR 0187, branch `adr-0187-hardening-review`, from master **0a6671a**. Reviewed and tested on the mock
+backend only; **no radio was attached**.
+
+**Two findings matter most.** `tx.tot = nan` passed validation and then never timed out, so a number
+could switch off the transmitter time-out. And the LAN token could set `server.restart_command` and
+call `/server/restart`, which runs it: a radio credential that was really a shell on the host.
+
+**What behaves differently for an operator:**
+- `server.restart_command`, `server.web_dir`, `dtmf.multimon_bin` and `logging.path` are read-only in
+  the settings screen. Change them in `radio.toml`.
+- Five wrong six-digit codes in a row suspend over-the-air logins for 60 s. The web login still works.
+- `/docs` and `/redoc` are gone; `/openapi.json` needs the token.
+- `POST /transmit` refuses misframed PCM (422) and clips longer than the time-out (413).
+- A config containing NaN, infinity or a port outside 1–65535 now fails at startup. **Check a
+  deployment's `radio.toml` before updating it.**
+
+**Found by running it, not by reading it:** saving any setting wrote `[baofeng]` and `[kv4p]` blocks
+nobody had configured and turned `GET /radio/backends` into a 500 until restart. Fixed, but **a deployed
+`radio.toml` may still hold phantom blocks from earlier saves**; remove any for radios you do not have.
+
+**Watch on the bench:** the D-STAR client now drops UDP from any address but the configured gateway's.
+A gateway that answers from a second address would go quiet; the log warns once, naming the sender.
+
+pytest **2638 passed / 10 skipped**; vitest **15 files / 165 tests**.
+
+**Open:** `protobuf` 3.20.3 and eight npm build/test advisories (see the ADR).
+
+## The witness was stale, and that was the "known" 404 (2026-08-05)
 
 ADR 0186, branch `adr-0186-the-witness-was-stale`, from `origin/master` **1fece27**.
 

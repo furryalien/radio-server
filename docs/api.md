@@ -33,6 +33,9 @@ browser history, still in DevTools' Network panel, and still readable by any scr
 The API is closed by default: `RADIO_API_TOKEN` has no default and the server fails loud if it
 is unset, rather than serving open.
 
+The machine-readable schema is `GET /openapi.json`, which needs the token like everything else. There
+is no `/docs` or `/redoc` page ([ADR 0187](adr/0187-hardening-review.md)).
+
 ## REST endpoints
 
 Every REST route requires the bearer token. Two groups: the **shared surface** (always present)
@@ -539,7 +542,8 @@ Body: `{"on": true}`. Keys or unkeys PTT. Returns the fresh status snapshot dict
 
 Body: **raw PCM bytes** (not JSON), canonical format (48 kHz, 16-bit signed LE, mono). Wraps the
 body in one audio frame and transmits it. Returns `{"transmitted_bytes": <int>}`. Publishes a
-`status` event.
+`status` event. **`422`** if the body is empty or not whole samples; **`413`** if the clip is longer
+than the transmitter time-out allows.
 
 > For continuous/live transmit from a browser mic, use the [`/audio/tx`](#audiotx) WebSocket
 > instead — `POST /transmit` is a one-shot buffer.
@@ -1258,22 +1262,25 @@ running server, so every write response carries `"restart_required"` / `"restart
 
 **`GET /settings`** — the schema with current values. Returns
 `{"settings": [...], "secrets": {...}, "apply": "restart"}`. Each settings entry is
-`{key, group, type, default, value, required, description, advanced}` (plus `choices` for
+`{key, group, type, default, value, required, description, advanced, editable}` (plus `choices` for
 `type: "enum"`; `advanced` is the basic/advanced tier the settings screen collapses on);
 `type` is one of `string`, `integer`, `number`, `boolean`, `enum`. A required setting that is unset
-serializes with `value: null`. The `secrets` block reports **presence only** —
+serializes with `value: null`. `editable: false` marks a **host-only** setting
+([ADR 0187](adr/0187-hardening-review.md)): `server.restart_command`, `server.web_dir`,
+`dtmf.multimon_bin` and `logging.path` are readable here but changed only in `radio.toml`. The `secrets` block reports **presence only** —
 `{"api_token": {"set": …}, "totp_secret": {"set": …}, "fixed_code": {"set": …}}`. **A secret value
 is never returned** (secrets are not part of the settings schema). The response also carries
 `restart_available`, which the UI keys the restart button off.
 
 **`PATCH /settings`** — body `{"values": {"<key>": <value>, ...}}`. Validates the **whole** patch
-against the schema and rejects it atomically: an invalid value, an unknown key, or a secret key
+against the schema and rejects it atomically: an invalid value, an unknown key, a host-only key, or a secret key
 (`api_token`/`totp_secret`) returns **`400`** naming the problem, and **nothing is written**. On
 success it round-trips `radio.toml` (preserving comments) and returns
 `{"updated": [...], "restart_required": [...], "apply": "restart"}`.
 
 **`POST /settings/secrets/api-token/rotate`** — write-only. Optional body `{"token": "<new>"}` to set
-an explicit token; omitted → the server generates one. Returns `{"api_token": "<new>",
+an explicit token (**`400`** unless it is at least 16 printable ASCII characters with no spaces);
+omitted → the server generates one. Returns `{"api_token": "<new>",
 "restart_required": true, "note": ...}` — the token is shown **once**; re-authenticate with it after
 a restart.
 
@@ -1284,7 +1291,7 @@ existing secret.
 
 **`POST /settings/secrets/fixed-code`** ([ADR 0083](adr/0083-fixed-login-code.md)) — write-only. Body
 `{"code": "<6 digits>"}`; sets the optional **fixed** over-the-air login code on the secrets channel.
-**`400`** unless the code is exactly 6 digits. Returns `{"set": true, "restart_required": true}`; the
+**`400`** unless the code is exactly 6 ASCII digits. Returns `{"set": true, "restart_required": true}`; the
 code is never read back (GET reports presence only).
 
 There are also three Mumble-server routes on this router — `GET`/`PUT /settings/mumble-servers` and
@@ -1299,11 +1306,12 @@ All of them are token-gated like the rest of the API (`401` without a valid bear
 | Code | When |
 | --- | --- |
 | `200` | Success. |
-| `400` | `PATCH /settings` with an invalid value, unknown key, a secret key, or an empty `values` map (body names it); `PUT /settings/mumble-servers` and `POST /settings/mumble-servers/{name}/password` on a validation failure; `POST /radio/select` when the resulting settings are invalid. |
+| `400` | `PATCH /settings` with an invalid value, unknown key, a host-only key, a secret key, or an empty `values` map (body names it); `PUT /settings/mumble-servers` and `POST /settings/mumble-servers/{name}/password` on a validation failure; `POST /radio/select` when the resulting settings are invalid. |
 | `401` | Missing/invalid bearer token (`WWW-Authenticate: Bearer`). |
 | `404` | `POST /link` or `POST /settings/mumble-servers/{name}/password` with an unknown entry (name or slug); `POST /presets/apply` with an unknown preset name; `POST /dvap/link` and `POST /dvap/unlink` with an unknown module. |
 | `409` | `POST /scan` while a scan is already running (one scan at a time); `POST /presets/apply`, `POST /modulation`, `POST /tuning/persist` and `POST /diagnostics/reboot-radio` while transmitting (refused mid-TX); `POST /broadcast-fm` `on`/`tune` while transmitting, **and** whenever the radio itself answers `ERR_TX` or `ERR_OFF` — a courtesy refusal from a radio that replied is a conflict, not an unavailability, and would otherwise be a 503 purely by inheritance (ADR 0164); `POST /dstar/link` and `POST /dstar/unlink` mid-over; `POST /radio/select` on a backend with no configuration block; and `POST /mode`, `POST /tone` and `POST /split` on a station with no frequency set — a well-formed request the station is not ready for, which is a state conflict in exactly the same sense and answered `422` until ADR 0173. Since ADR 0174 `POST /ptt` and `POST /transmit` join them on a `uvk5` whose synthesiser does not read back a frequency: the host owns the tuning there, so it will not key a transmitter it cannot say the frequency of. Those two flavours of 409 differ in what the client does next, and the `detail` says which: a **busy** refusal clears on its own, so wait and resend unchanged; a **not-ready** refusal never does, so make the call it names (`POST /frequency`) and then resend unchanged. |
-| `422` | `/scan` with a malformed addressing plan; `POST /link` connect with `entry` omitted when more than one entry is configured; `POST /presets/apply` with a frequency out of the active radio's band; `POST /split` with a transmit frequency out of band, off the tuning raster, further than a repeater offset, or crossband; `POST /frequency` and `POST /tone` on a backend `ValueError`; `POST /power` on a level that is not `low`/`mid`/`high`; `POST /mode` on anything but `FM`/`NFM` (**bandwidth**) and `POST /modulation` on anything but `FM`/`AM` (**the demodulator**) — two different settings that both spell one value `FM`, and each 422 body names which words work; `POST /broadcast-fm` on a frequency off the 100 kHz raster, a band outside 0–3, an unknown action, or the radio's own `ERR_BAND`; `POST /dstar/link` and `POST /dvap/link` on a reflector name that will not parse. A `422` on this API always means **the body is wrong** — change a value and resend. A well-formed request the station simply is not ready for is a `409`, not this (ADR 0173); where both are true at once, on `POST /mode`, the bad value is reported first. |
+| `413` | `POST /transmit` with a clip longer than the transmitter time-out; any other request body over 1 MiB (checked before the token). |
+| `422` | `/scan` with a malformed addressing plan or more than 10,000 channels; a frequency that is not positive; `POST /transmit` with empty or misframed PCM; `POST /link` connect with `entry` omitted when more than one entry is configured; `POST /presets/apply` with a frequency out of the active radio's band; `POST /split` with a transmit frequency out of band, off the tuning raster, further than a repeater offset, or crossband; `POST /frequency` and `POST /tone` on a backend `ValueError`; `POST /power` on a level that is not `low`/`mid`/`high`; `POST /mode` on anything but `FM`/`NFM` (**bandwidth**) and `POST /modulation` on anything but `FM`/`AM` (**the demodulator**) — two different settings that both spell one value `FM`, and each 422 body names which words work; `POST /broadcast-fm` on a frequency off the 100 kHz raster, a band outside 0–3, an unknown action, or the radio's own `ERR_BAND`; `POST /dstar/link` and `POST /dvap/link` on a reflector name that will not parse. A `422` on this API always means **the body is wrong** — change a value and resend. A well-formed request the station simply is not ready for is a `409`, not this (ADR 0173); where both are true at once, on `POST /mode`, the bad value is reported first. |
 | `501` | CAT endpoint on a backend lacking that capability (body names it) — except `POST /tuning/persist` and `POST /diagnostics/reboot-radio`, whose `detail` is a plain string. |
 | `503` | No controller configured (`POST /controller`, `/services/{digit}`, `/auth/session`); no Mumble link configured or the `mumble` extra missing (`POST /link`); `server.restart_command` unset (`POST /server/restart`); every `/dstar/*` and `/dvap/*` route when that feature is unconfigured, and `/dstar/link` when the DV Dongle is held by another process; `POST /radio/select` when the switch failed and rolled back; `POST /modulation` when the radio does not confirm it (switched off, or pre-F7 firmware); `POST /ptt` and `POST /transmit` when the radio is on AM and refuses its own PTT path, **and** when the radio's second receiver is running so the station cannot hear its own channel (ADR 0158). Those last two are different faults with different remedies and deliberately different messages — the AM one names the demodulator and sends you to `POST /modulation`, the broadcast-FM one names the second receiver and sends you to `POST /broadcast-fm` or the radio's EXIT key. *(That sentence used to end "plus a restart". ADR 0161 dropped the latch and ADR 0164 added the route; neither is required any more.)* Also `POST /broadcast-fm` when the radio never answers at all. |
 

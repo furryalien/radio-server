@@ -656,11 +656,6 @@ class Kv4pTransport:
         """The HELLO the device sent on a fresh boot, or ``None`` if none was seen."""
         return self._hello
 
-    @property
-    def window_size(self) -> int:
-        """The current flow-control window (the HELLO's if adopted, else the seeded default)."""
-        return self._window_size
-
     # --- lifecycle ------------------------------------------------------------
 
     def close(self) -> None:

@@ -32,6 +32,9 @@ sends a TOTP code as DTMF digits; the controller verifies it before opening a se
 - **Single-use (burn):** a code that verifies is *burned* — the `(code, step)` pair is recorded
   and a replay of the same code within its window is rejected. Consumed codes are pruned as their
   window passes. This is the key property: a code sniffed off the air cannot be replayed.
+- **Guess limit:** five wrong six-digit codes in a row suspend over-the-air logins for 60 seconds, and
+  even a correct code is refused until then ([ADR 0187](adr/0187-hardening-review.md)). Shorter
+  entries do not count. Logging in from the web UI still works during the pause.
 - **Fixed-code option (opt-in, weaker):** setting `auth.fixed_code` swaps the rotating TOTP verifier
   for a `FixedCodeVerifier` that compares against a single static operator-set code
   ([ADR 0083](adr/0083-fixed-login-code.md)). It is a convenience (no authenticator app), but it has

@@ -48,4 +48,4 @@ class FixedCodeVerifier:
         """
         if not self._code or not code:
             return False
-        return hmac.compare_digest(self._code, code)
+        return hmac.compare_digest(self._code.encode("utf-8"), code.encode("utf-8"))

@@ -21,6 +21,9 @@ citations are load-bearing, not decoration:
   ``band = channel - FREQ_CHANNEL_FIRST`` and the PA bias is calibrated per band, so writing a
   145 MHz frequency into the UHF slot is the wrong-band-PA fault of ADR 0132/0134.
 
+**Where** that record goes depends on the radio: see :class:`MemoryLayout` (ADR 0188). Module-level
+addresses are the V3's.
+
 The band edges below are those of the **Fusion** build, which sets ``ENABLE_WIDE_RX`` — that widens
 band 1 down to 18 MHz and band 7 up to 1.3 GHz. Only the EEPROM path depends on them; ``0x0873``
 lets the firmware decide the band and answers ``ERR_BAND`` when it cannot, so that path cannot be
@@ -29,6 +32,7 @@ wrong about this even if this table is.
 
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass
 from enum import StrEnum
@@ -57,6 +61,10 @@ __all__ = [
     "attribute_word",
     "pack_boot_indices",
     "unpack_boot_indices",
+    "MemoryLayout",
+    "V3_LAYOUT",
+    "CLASSIC_LAYOUT",
+    "layout_for_version",
     "VfoImage",
 ]
 
@@ -161,9 +169,12 @@ BOOT_INDEX_LEN = 16
 _MODULATION_FM = 0
 _CODE_TYPE_OFF = 0
 _CODE_TYPE_CTCSS = 1
-#: ``frequencies.h:46-53`` — ``STEP_12_5kHz`` is index 4. Only affects manual tuning from the
-#: front panel, but an out-of-range byte would be replaced by the firmware anyway.
-_STEP_12_5KHZ = 4
+#: ``frequencies.h`` step indices, each with the grid ``FREQUENCY_RoundToStep`` snaps to, in 10 Hz
+#: units (it halves any step of 10 kHz or more). **This byte is not cosmetic**: on loading a band VFO
+#: the firmware rounds both the frequency and the offset to it, so a 12.5 kHz step puts 146.520 MHz
+#: on 146.51875 — and storage still reads back correct (ADR 0188). First match wins; the last entry,
+#: ``STEP_0_01kHz``, is returned unrounded.
+_STEP_GRIDS: tuple[tuple[int, int], ...] = ((4, 625), (1, 500), (0, 250), (7, 1))
 
 
 class BandError(ValueError):
@@ -237,6 +248,89 @@ def unpack_boot_indices(data: bytes) -> dict[str, tuple[int, int]]:
         raise ValueError(f"boot index block is {BOOT_INDEX_LEN} bytes, got {len(data)}")
     s0, m0, f0, s1, m1, f1, _n0, _n1 = struct.unpack("<8H", data)
     return {"screen": (s0, s1), "mr": (m0, m1), "freq": (f0, f1)}
+
+
+@dataclass(frozen=True)
+class MemoryLayout:
+    """Where one family of UV-K5 keeps its band VFOs, and how wide the fields are (ADR 0188).
+
+    The 16-byte channel record is the same in both. What differs is every address, the number that
+    names a band VFO, and whether the indices are one byte or two — so a write meant for one family
+    lands somewhere unrelated on the other. On the classic radio's 8 KB chip it wraps: ``0x8000`` is
+    ``0x0000``, memory channel 1.
+    """
+
+    name: str
+    freq_channel_first: int
+    vfo_base: int
+    attr_base: int
+    attr_size: int
+    index_base: int
+    index_format: str
+    #: Keep a programmed attribute as it is. On the classic radio the byte also carries the
+    #: compander setting and scan lists, which are the operator's.
+    keep_attributes: bool
+    #: Where the "350 MHz enabled" flag lives, if known. With it clear the firmware silently receives
+    #: 433 MHz in place of anything in 350-400 MHz (``radio.c``, ``gSetting_350EN``).
+    enable_350_addr: int | None = None
+
+    def channel(self, band: int) -> int:
+        return self.freq_channel_first + band
+
+    def vfo_addr(self, band: int, vfo_index: int) -> int:
+        if vfo_index not in (0, 1):
+            raise ValueError(f"vfo_index must be 0 or 1, got {vfo_index}")
+        if not 0 <= band < len(BAND_EDGES_HZ):
+            raise ValueError(f"band {band} is outside 0-{len(BAND_EDGES_HZ) - 1}")
+        return self.vfo_base + band * VFO_BLOCK_STRIDE + vfo_index * VFO_RECORD_LEN
+
+    def attr_addr(self, band: int) -> int:
+        return self.attr_base + self.channel(band) * self.attr_size
+
+    def attribute(self, band: int, current: bytes) -> bytes:
+        """The attribute to store for ``band``, given what the radio holds now."""
+        if self.keep_attributes and current != b"\xFF" * self.attr_size:
+            return current
+        return attribute_word(band).to_bytes(self.attr_size, "little")
+
+    @property
+    def index_len(self) -> int:
+        return struct.calcsize(self.index_format)
+
+    def select_band(self, band: int, current: bytes) -> bytes:
+        """The boot-index block with both VFOs on ``band``, everything else left as it was."""
+        _s0, mr0, _f0, _s1, mr1, _f1, *rest = struct.unpack(self.index_format, current)
+        ch = self.channel(band)
+        return struct.pack(self.index_format, ch, mr0, ch, ch, mr1, ch, *rest)
+
+
+#: UV-K5 V3 / K1 (PY32F071), read out of ``settings.c`` and proven on the bench (ADR 0142).
+V3_LAYOUT = MemoryLayout(
+    name="V3", freq_channel_first=FREQ_CHANNEL_FIRST, vfo_base=VFO_BLOCK_BASE,
+    attr_base=ATTR_BASE, attr_size=2, index_base=BOOT_INDEX_BLOCK, index_format="<8H",
+    keep_attributes=False,
+)
+
+#: Classic UV-K5/K6 (DP32G030), from F4HWN v4.3's ``settings.c``/``radio.c`` and confirmed by reading
+#: a real radio (ADR 0188).
+CLASSIC_LAYOUT = MemoryLayout(
+    name="classic", freq_channel_first=200, vfo_base=0x0C80,
+    attr_base=0x0D60, attr_size=1, index_base=0x0E80, index_format="<8B",
+    keep_attributes=True, enable_350_addr=0x0F45,
+)
+
+#: F4HWN's major version says which chip it was built for: 4.x is the classic radio, 5.x the V3.
+_LAYOUT_BY_MAJOR = {4: CLASSIC_LAYOUT, 5: V3_LAYOUT}
+
+
+def layout_for_version(version: str) -> MemoryLayout | None:
+    """The memory layout for the firmware a radio says it runs, or ``None`` if it is not known.
+
+    ``None`` must stop a write. Other firmware differs in more than addresses: stock and egzumer
+    store transmit power in two bits where F4HWN uses three, so even the record would be wrong.
+    """
+    match = re.fullmatch(r"F4HWN v(\d+)\.\S*", version.strip())
+    return _LAYOUT_BY_MAJOR.get(int(match.group(1))) if match else None
 
 
 @dataclass(frozen=True)
@@ -314,6 +408,12 @@ class VfoImage:
         """Position in ``dcs.c``'s ``CTCSS_Options`` — what the EEPROM record stores."""
         return CTCSS_OPTIONS.index(self.ctcss_tenths) if self.ctcss_tenths else 0
 
+    @property
+    def step_index(self) -> int:
+        """The first tuning step whose grid holds this channel exactly. See :data:`_STEP_GRIDS`."""
+        rx, offset = self.rx_hz // HZ_PER_UNIT, self.offset_hz // HZ_PER_UNIT
+        return next(i for i, grid in _STEP_GRIDS if rx % grid == 0 and offset % grid == 0)
+
     def pack_eeprom(self) -> bytes:
         """The 16-byte channel record, mirroring ``SETTINGS_SaveChannel`` (``settings.c:1174-1211``).
 
@@ -339,7 +439,7 @@ class VfoImage:
             (_MODULATION_FM << 4) | self.direction,  # [11]
             flags,                                   # [12]
             0,                                       # [13] PTT-ID / DTMF decode
-            _STEP_12_5KHZ,                           # [14]
+            self.step_index,                         # [14] the radio rounds to this
             0,                                       # [15] scrambler
         )
 

@@ -39,7 +39,7 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..activity import (
     AudioLevelGate,
@@ -100,7 +100,6 @@ from ..tx import (
     TxSlot,
     await_tx_ready,
     load_tx_idle_timeout,
-    parse_tx_format,
 )
 from ..tx import null_recorder as tx_null_recorder
 from ..tx.tot import TotRadio
@@ -176,9 +175,16 @@ from .events import (
     capabilities_event,
     status_event,
 )
+from .hardening import HardeningMiddleware
 from .holder import RadioHolder, build_radio
 from .settings import register_settings_routes
-from .talkers import rx_listener, stream_until_disconnect, talker_slot
+from .talkers import (
+    receive_pcm,
+    receive_tx_header,
+    rx_listener,
+    stream_until_disconnect,
+    talker_slot,
+)
 
 #: Module logger — the composition root emits a startup warning here when recording is configured in
 #: a time-segmented (not activity-segmented) mode (ADR 0021). Standard `logging`; no handler config,
@@ -220,7 +226,7 @@ class PttBody(BaseModel):
 
 
 class FrequencyBody(BaseModel):
-    hz: int
+    hz: int = Field(gt=0)
 
 
 class ChannelBody(BaseModel):
@@ -343,14 +349,42 @@ class TunePersistBody(BaseModel):
     on: bool
 
 
+#: Most channels one scan may cover. A sweep of the whole 2 m band at 2.5 kHz is 1600; the bound is
+#: here because a range is expanded to a list, so a mistyped ``step_hz: 1`` across a band was hundreds
+#: of megabytes in the process that holds PTT (ADR 0187).
+MAX_SCAN_CHANNELS = 10_000
+
+
 def _scan_plan(body: ScanBody) -> ScanPlan:
     """Build a :class:`ScanPlan` from the request, requiring exactly one addressing form."""
+    plan = _build_scan_plan(body)
+    if not plan.channels:
+        detail = "a scan needs at least one frequency"
+    elif min(plan.channels) <= 0:
+        detail = "scan frequencies must be positive"
+    else:
+        return plan
+    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail)
+
+
+def _build_scan_plan(body: ScanBody) -> ScanPlan:
     has_list = body.frequencies is not None
     has_range = None not in (body.start_hz, body.stop_hz, body.step_hz)
     if has_list == has_range:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="provide either 'frequencies' or all of 'start_hz'/'stop_hz'/'step_hz'",
+        )
+    if has_list:
+        count = len(body.frequencies)
+    elif body.step_hz > 0:
+        count = (body.stop_hz - body.start_hz) // body.step_hz + 1
+    else:
+        count = 0  # `from_range` refuses it with the better message
+    if count > MAX_SCAN_CHANNELS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"that scan covers {count} channels; the most is {MAX_SCAN_CHANNELS}",
         )
     try:
         if has_list:
@@ -732,7 +766,18 @@ def create_app(
             with timed("lifespan: ledger close"):
                 app_.state.event_log.close()
 
-    app = FastAPI(title="radio-server API", version="0.1.0", lifespan=_lifespan)
+    # FastAPI's /docs and /redoc are off (ADR 0187): they load a third-party script from a CDN onto
+    # this origin, where the web UI may have the API token in localStorage. The schema itself is
+    # served below, behind the token like every other route.
+    app = FastAPI(
+        title="radio-server API",
+        version="0.1.0",
+        lifespan=_lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.add_middleware(HardeningMiddleware)
 
     @app.exception_handler(RadioUnavailable)
     async def _radio_unavailable(_request: Request, exc: RadioUnavailable) -> JSONResponse:
@@ -1416,6 +1461,10 @@ def create_app(
         if capability not in radio.capabilities():
             raise _unsupported(capability)
 
+    @api.get("/openapi.json", include_in_schema=False)
+    def get_openapi_schema() -> dict:
+        return app.openapi()
+
     # --- shared surface (always present) -------------------------------------------------
 
     @api.get("/capabilities")
@@ -1620,7 +1669,25 @@ def create_app(
     async def transmit(request: Request) -> dict:
         # Raw PCM in the request body, wrapped in a canonical-format frame. Minimal but real:
         # it lands in radio.tx_log exactly as a service's audio would.
-        body = await request.body()
+        #
+        # Read as a stream against a bound: nothing longer than the transmitter time-out can go out
+        # whole anyway, so more than that is only memory (ADR 0187). Whole samples are checked before
+        # the key-up, as `TxSession.feed` does — a misframed clip is noise on the air.
+        limit = int(_stale_after_s() * CANONICAL_FORMAT.rate) * CANONICAL_FORMAT.frame_bytes
+        received = bytearray()
+        async for chunk in request.stream():
+            received += chunk
+            if len(received) > limit:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"audio exceeds the {_stale_after_s():.0f} s transmission limit",
+                )
+        body = bytes(received)
+        if not body or len(body) % CANONICAL_FORMAT.frame_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"expected a non-empty, whole number of samples of {CANONICAL_FORMAT} PCM",
+            )
         # This route is `async def`, so `radio.transmit` runs on the event loop — and its key-up
         # sits out the radio's serial TX lockout. Wait that out here (ADR 0182) so the loop stays
         # answerable; the backend still enforces it.
@@ -2546,10 +2613,7 @@ def create_app(
                 # rides a raw binary wire). A malformed / non-canonical declaration fails loud with a
                 # 1003 before any audio is accepted or the transmitter keys.
                 try:
-                    header = await asyncio.wait_for(
-                        websocket.receive_json(), timeout=session.idle_timeout
-                    )
-                    parse_tx_format(header)
+                    await receive_tx_header(websocket, session.idle_timeout)
                 except asyncio.TimeoutError:
                     return
                 except AudioFormatMismatch:
@@ -2563,11 +2627,12 @@ def create_app(
                 # holding the transmitter keyed on a dead connection.
                 while True:
                     try:
-                        data = await asyncio.wait_for(
-                            websocket.receive_bytes(), timeout=session.idle_timeout
-                        )
+                        data = await receive_pcm(websocket, session.idle_timeout)
                     except asyncio.TimeoutError:
                         session.on_idle()
+                        break
+                    except AudioFormatMismatch:
+                        await websocket.close(code=status.WS_1003_UNSUPPORTED_DATA)
                         break
                     if not session.keyed:
                         # The key-up is in `feed`, and on a UV-K5-tuned AIOC it sits out the
@@ -2689,10 +2754,7 @@ def create_app(
             try:
                 # Format handshake, same canonical contract and 1003 as `/audio/tx`.
                 try:
-                    header = await asyncio.wait_for(
-                        websocket.receive_json(), timeout=app.state.tx_idle_timeout
-                    )
-                    parse_tx_format(header)
+                    await receive_tx_header(websocket, app.state.tx_idle_timeout)
                 except asyncio.TimeoutError:
                     return
                 except AudioFormatMismatch:
@@ -2703,10 +2765,11 @@ def create_app(
                 )
                 while True:
                     try:
-                        data = await asyncio.wait_for(
-                            websocket.receive_bytes(), timeout=app.state.tx_idle_timeout
-                        )
+                        data = await receive_pcm(websocket, app.state.tx_idle_timeout)
                     except asyncio.TimeoutError:
+                        break
+                    except AudioFormatMismatch:
+                        await websocket.close(code=status.WS_1003_UNSUPPORTED_DATA)
                         break
                     # Resolve the live bridge per frame — a link can drop or switch mid-talk. No
                     # link → tell the client and stop; nothing to send to.
@@ -2785,10 +2848,7 @@ def create_app(
             opened: DStarBridge | None = None
             try:
                 try:
-                    header = await asyncio.wait_for(
-                        websocket.receive_json(), timeout=app.state.tx_idle_timeout
-                    )
-                    parse_tx_format(header)
+                    await receive_tx_header(websocket, app.state.tx_idle_timeout)
                 except asyncio.TimeoutError:
                     return
                 except AudioFormatMismatch:
@@ -2799,10 +2859,11 @@ def create_app(
                 )
                 while True:
                     try:
-                        data = await asyncio.wait_for(
-                            websocket.receive_bytes(), timeout=app.state.tx_idle_timeout
-                        )
+                        data = await receive_pcm(websocket, app.state.tx_idle_timeout)
                     except asyncio.TimeoutError:
+                        break
+                    except AudioFormatMismatch:
+                        await websocket.close(code=status.WS_1003_UNSUPPORTED_DATA)
                         break
                     # Resolve the live bridge per frame — it can be rebuilt on restart. No bridge →
                     # tell the client and stop; there is nothing to key.

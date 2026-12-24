@@ -1091,10 +1091,16 @@ def _uvk5_connect_probe(report: _Report, cfg: dict, *, transport=None, hello_pro
                     pass
             version = hello_probe(cfg["serial_port"])
             if version is not None:
+                from .backends.uvk5.vfo import layout_for_version
+
+                hint = (
+                    ", or keep this firmware and use server.backend=baofeng with "
+                    "baofeng.uvk5_tuner=eeprom" if layout_for_version(version) else ""
+                )
                 report.fail(
                     "STOCK firmware — flash the Quansheng Dock firmware",
-                    f"the radio answered HELLO (v{version}) but not the dock register read; it is "
-                    f"running stock firmware — see docs/uvk5-setup.md to flash the Dock firmware",
+                    f"the radio answered HELLO ({version}) but not the dock register read, so it is "
+                    f"not running Dock firmware — see docs/uvk5-setup.md to flash it{hint}",
                 )
             else:
                 report.fail(

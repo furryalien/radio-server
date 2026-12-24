@@ -15,7 +15,8 @@ from typing import Any
 
 import tomlkit
 
-from .settings import DVAP_MODULES_KEY, MUMBLE_SERVERS_KEY, PRESETS_TABLE, Settings
+from ._atomic import write_text_atomic
+from .settings import MUMBLE_SERVERS_KEY, PRESETS_TABLE, Settings
 from .spec import SETTINGS, SettingSpec
 
 __all__ = ["save_settings", "render_example", "save_mumble_servers", "save_presets"]
@@ -88,9 +89,11 @@ def save_settings(settings: Settings, path: str | Path) -> None:
         for spec in SETTINGS
         if spec.group in BACKEND_BLOCK_GROUPS and spec.required and not settings.is_set(spec.key)
     }
+    # Nor is a backend the config never declared: writing its defaults would declare it (ADR 0187).
+    skipped = incomplete_backends | (BACKEND_BLOCK_GROUPS - settings.configured_backend_names())
     for spec in SETTINGS:
-        if spec.group in incomplete_backends:
-            continue  # an unconfigured backend block (a REQUIRED key unset) is not persisted at all
+        if spec.group in skipped:
+            continue
         if not settings.is_set(spec.key) or settings.get(spec.key) is None:
             continue  # required-unset (never emit callsign = "") or an optional None (kv4p.frequency)
         table = doc.get(spec.group)
@@ -98,7 +101,7 @@ def save_settings(settings: Settings, path: str | Path) -> None:
             table = tomlkit.table()
             doc[spec.group] = table
         table[spec.leaf] = _toml_value(settings.get(spec.key))
-    target.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    write_text_atomic(target, tomlkit.dumps(doc))
 
 
 def save_mumble_servers(servers: list[dict[str, Any]], path: str | Path) -> None:
@@ -127,7 +130,7 @@ def save_mumble_servers(servers: list[dict[str, Any]], path: str | Path) -> None
                 entry[field] = value
             aot.append(entry)
         table[MUMBLE_SERVERS_KEY] = aot
-    target.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    write_text_atomic(target, tomlkit.dumps(doc))
 
 
 #: Field order inside a written ``[[presets]]`` entry — reading order (where you listen, where you
@@ -201,15 +204,22 @@ def save_presets(presets: list[dict[str, Any]], path: str | Path, *, replace: bo
             entry.comment(str(row["comment"]))
         aot.append(entry)
     doc[PRESETS_TABLE] = aot
-    target.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    write_text_atomic(target, tomlkit.dumps(doc))
     return len(aot)
 
 
 def _fresh_document() -> tomlkit.TOMLDocument:
-    """An empty grouped skeleton (banner comments + tables) for a brand-new file."""
+    """An empty grouped skeleton (banner comments + tables) for a brand-new file.
+
+    Backend groups are left out: the presence of one declares that backend (ADR 0074).
+    """
+    from .settings import BACKEND_BLOCK_GROUPS
+
     doc = tomlkit.document()
     doc.add(tomlkit.comment("radio-server configuration (see radio.toml.example / docs)."))
     for group in _groups():
+        if group in BACKEND_BLOCK_GROUPS:
+            continue
         table = tomlkit.table()
         table.comment(_GROUP_BANNERS.get(group, group))
         doc[group] = table

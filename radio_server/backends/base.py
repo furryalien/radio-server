@@ -19,7 +19,7 @@ from typing import Protocol, runtime_checkable
 # Audio payloads carry their format and fail loud on a mismatch (ADR 0006). The type lives
 # in the lowest layer, `radio_server.audio`; it is re-exported here so the protocol and its
 # consumers keep importing it from `..backends`.
-from ..audio import AudioFormat, AudioFormatMismatch, AudioFrame
+from ..audio import AudioFormat, AudioFormatMismatch, AudioFrame  # noqa: F401  (re-exported)
 
 
 class Capability(StrEnum):

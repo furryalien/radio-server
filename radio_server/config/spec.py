@@ -17,7 +17,8 @@ live on a separate channel (`radio_server.config.secrets`) and are never rendere
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+import math
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable
@@ -171,13 +172,39 @@ def _blank(raw: object) -> bool:
     return raw is None or (isinstance(raw, str) and raw.strip() == "")
 
 
+def _finite_float(raw: object) -> float:
+    """``float(raw)``, refusing NaN and infinity (ADR 0187).
+
+    Every bound in this file is a comparison, and every comparison with NaN is ``False`` — so
+    ``tx.tot = nan`` passed "must not be negative" and then never armed the transmitter time-out,
+    ``uvk5.tot = nan`` slipped past a cap documented as mandatory, and ``station.id_interval = nan``
+    meant the station never identified. TOML spells ``nan`` natively and Python's JSON parser accepts
+    it, so both the file and ``PATCH /settings`` could deliver one.
+    """
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except OverflowError as exc:
+        raise ValueError("out of range") from exc
+    if not math.isfinite(value):
+        raise ValueError("not a finite number")
+    return value
+
+
+def _plain_int(raw: object) -> int:
+    """``int(raw)``, with infinity's ``OverflowError`` folded into the ``ValueError`` callers catch."""
+    try:
+        return int(raw)  # type: ignore[call-overload]
+    except OverflowError as exc:
+        raise ValueError("out of range") from exc
+
+
 def coerce_positive_float(raw: object, key: str) -> object:
     """A strictly-positive float; blank → default. Folds the four identical ``_load_positive_float``
     copies (cw, activity, scan, controller) into one."""
     if _blank(raw):
         return USE_DEFAULT
     try:
-        value = float(raw)  # type: ignore[arg-type]
+        value = _finite_float(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not a number") from exc
     if value <= 0:
@@ -190,7 +217,7 @@ def coerce_nonneg_float(raw: object, key: str) -> object:
     if _blank(raw):
         return USE_DEFAULT
     try:
-        value = float(raw)  # type: ignore[arg-type]
+        value = _finite_float(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not a number") from exc
     if value < 0:
@@ -204,7 +231,7 @@ def coerce_id_interval(raw: object, key: str) -> object:
     if _blank(raw):
         return USE_DEFAULT
     try:
-        value = float(raw)  # type: ignore[arg-type]
+        value = _finite_float(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not a number") from exc
     if value <= 0:
@@ -227,7 +254,7 @@ def coerce_uvk5_tot(raw: object, key: str) -> object:
     if _blank(raw):
         return USE_DEFAULT
     try:
-        value = float(raw)  # type: ignore[arg-type]
+        value = _finite_float(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not a number") from exc
     if value <= 0:
@@ -248,9 +275,18 @@ def coerce_int(raw: object, key: str) -> object:
     if _blank(raw):
         return USE_DEFAULT
     try:
-        return int(raw)  # type: ignore[arg-type]
+        return _plain_int(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not an integer") from exc
+
+
+def coerce_port(raw: object, key: str) -> object:
+    """A TCP/UDP port, 1-65535; blank → default. An out-of-range one only failed at bind — that is,
+    on the restart after the save, with the settings page that could fix it no longer being served."""
+    value = coerce_int(raw, key)
+    if value is not USE_DEFAULT and not 1 <= value <= 65535:  # type: ignore[operator]
+        raise RuntimeError(f"{key}={raw!r} is not a port number (1-65535)")
+    return value
 
 
 def coerce_str(raw: object, key: str) -> object:
@@ -293,7 +329,7 @@ def coerce_optional_int(raw: object, key: str) -> object:
     if raw is None:
         return USE_DEFAULT
     try:
-        return int(raw)  # type: ignore[arg-type]
+        return _plain_int(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not an integer") from exc
 
@@ -304,7 +340,7 @@ def coerce_optional_float(raw: object, key: str) -> object:
     if raw is None:
         return USE_DEFAULT
     try:
-        return float(raw)  # type: ignore[arg-type]
+        return _finite_float(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not a number") from exc
 
@@ -342,7 +378,7 @@ def coerce_required_int(raw: object, key: str) -> object:
     if _blank(raw):
         raise RuntimeError(f"{key} is set but empty; provide a real value")
     try:
-        return int(raw)  # type: ignore[arg-type]
+        return _plain_int(raw)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"{key}={raw!r} is not an integer") from exc
 
@@ -458,6 +494,9 @@ class SettingSpec:
     #: (ADR 0037). The settings UI puts these behind a collapsed "Advanced" section. Pure UI metadata;
     #: resolution/persistence ignore it.
     advanced: bool = False
+    #: Whether only someone with access to the host may change this (ADR 0187): the settings API
+    #: shows it but refuses to write it. See `_HOST_ONLY_KEYS`.
+    host_only: bool = False
 
     @property
     def required(self) -> bool:
@@ -735,7 +774,7 @@ _BASE_SETTINGS: tuple[SettingSpec, ...] = (
         "default. Set to 0.0.0.0 to serve the LAN the gateway is meant for.",
     ),
     _s(
-        "server.port", "RADIO_PORT", "server", DEFAULT_PORT, coerce_int,
+        "server.port", "RADIO_PORT", "server", DEFAULT_PORT, coerce_port,
         "TCP port the server binds. Defaults to 8000.",
     ),
     _s(
@@ -842,7 +881,8 @@ _BASE_SETTINGS: tuple[SettingSpec, ...] = (
         "lockout, which the UI shows and /status reports as tx_ready_in. 'setvfo' is the 0x0873 "
         "frame alone: instant and no flash wear, but the tune lives in RAM and is gone when the "
         "radio is switched off. 'eeprom' writes the channel and soft-resets onto it — the only one "
-        "that works on stock firmware, at about fourteen seconds per change. Not auto-detected: "
+        "that needs no dock firmware, at about fourteen seconds per change. It needs F4HWN v4.x "
+        "(classic UV-K5/K6) or v5.x (V3) and refuses anything else (ADR 0188). Not auto-detected: "
         "stock firmware drops an unknown opcode silently, so probing would mean waiting out a "
         "timeout at every startup to learn something you already know.",
     ),
@@ -1136,11 +1176,11 @@ _BASE_SETTINGS: tuple[SettingSpec, ...] = (
         "back at dstar.local_port.",
     ),
     _s(
-        "dstar.gateway_port", "RADIO_DSTAR_GATEWAY_PORT", "dstar", DEFAULT_GATEWAY_PORT, coerce_int,
+        "dstar.gateway_port", "RADIO_DSTAR_GATEWAY_PORT", "dstar", DEFAULT_GATEWAY_PORT, coerce_port,
         "UDP port the ircDDBGateway listens on for its repeaters (g4klx default 20010).",
     ),
     _s(
-        "dstar.local_port", "RADIO_DSTAR_LOCAL_PORT", "dstar", DEFAULT_LOCAL_PORT, coerce_int,
+        "dstar.local_port", "RADIO_DSTAR_LOCAL_PORT", "dstar", DEFAULT_LOCAL_PORT, coerce_port,
         "Local UDP port radio-server binds and the gateway sends back to. Must be distinct from any "
         "other repeater on the gateway (a DVAP typically uses 20011) and match this endpoint's "
         "repeaterPort in the gateway config.",
@@ -1190,7 +1230,7 @@ _BASE_SETTINGS: tuple[SettingSpec, ...] = (
         "remote-control ENABLED (remoteEnabled=1 + remotePassword) for the DVAP tab to work.",
     ),
     _s(
-        "dvap.port", "RADIO_DVAP_PORT", "dvap", DEFAULT_DVAP_PORT, coerce_int,
+        "dvap.port", "RADIO_DVAP_PORT", "dvap", DEFAULT_DVAP_PORT, coerce_port,
         "UDP port of the ircDDBGateway remote-control interface (g4klx default 10022). The DVAP modules "
         "themselves are listed under [[dvap.modules]]; the remote-control PASSWORD is a secret set in "
         "radio-secrets.toml (dvap_remote_password), never here.",
@@ -1198,7 +1238,7 @@ _BASE_SETTINGS: tuple[SettingSpec, ...] = (
     # --- Server restart (ADR 0047) --------------------------------------------------------------
     _s(
         "server.restart_command", "RADIO_SERVER_RESTART_COMMAND", "server", DEFAULT_RESTART_COMMAND,
-        coerce_str,
+        coerce_optional_str,  # not coerce_str: that turned "empty disables" into the default
         "Command the 'Restart server' button in the settings UI runs (split shell-style, no shell). "
         "The default matches the checked-in restart-radio-server.sh systemd-user deployment; "
         "--no-block queues the restart with systemd so the reply reaches the browser before the "
@@ -1240,10 +1280,23 @@ _ADVANCED_KEYS: frozenset[str] = frozenset({
     "server.restart_command",
 })
 
-#: The registry, with the advanced flag applied as a single overlay so the tier lives in one obvious
+#: Settings that decide what the *host* executes, serves or writes, rather than how the station
+#: behaves (ADR 0187). The API token is a LAN credential for the radio, commonly sent over plain HTTP;
+#: leaving these writable turned it into a shell on the machine — PATCH ``restart_command``, restart,
+#: press Restart. They are edited in ``radio.toml``, by someone who already has the file.
+#:
+#: - ``server.restart_command``, ``dtmf.multimon_bin`` — executed.
+#: - ``server.web_dir`` — served at ``/`` with no token.
+#: - ``logging.path`` — appended to, wherever it points.
+_HOST_ONLY_KEYS: frozenset[str] = frozenset({
+    "server.restart_command", "dtmf.multimon_bin", "server.web_dir", "logging.path",
+})
+
+#: The registry, with the advanced and host-only flags applied as a single overlay so the tier lives in one obvious
 #: place rather than being repeated across every spec call.
 SETTINGS: tuple[SettingSpec, ...] = tuple(
-    replace(spec, advanced=True) if spec.key in _ADVANCED_KEYS else spec for spec in _BASE_SETTINGS
+    replace(spec, advanced=spec.key in _ADVANCED_KEYS, host_only=spec.key in _HOST_ONLY_KEYS)
+    for spec in _BASE_SETTINGS
 )
 
 BY_KEY: dict[str, SettingSpec] = {s.key: s for s in SETTINGS}

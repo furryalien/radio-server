@@ -58,8 +58,6 @@ from ...audio import AudioFormatMismatch, AudioFrame, CANONICAL_FORMAT
 from .frames import (
     EnterHwMode,
     ExitHwMode,
-    ReadRegisters,
-    RegisterInfo,
     WriteRegisters,
 )
 from .transport import Uvk5Closed, Uvk5Timeout, Uvk5Transport

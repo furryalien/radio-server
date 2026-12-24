@@ -15,6 +15,7 @@ timeout and any failure is turned into a `FetchError` that the service catches a
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -24,6 +25,10 @@ from typing import Any, Protocol, runtime_checkable
 #: Default per-request timeout (seconds). Short on purpose: the fetch blocks the controller/RX loop
 #: (ADR 0031), so a dead LAN station must fail fast rather than freeze received audio.
 DEFAULT_FETCH_TIMEOUT = 3.0
+
+#: Largest response read. These are small status documents; an endpoint that streams without end must
+#: not be able to fill the memory of the process holding PTT.
+MAX_FETCH_BYTES = 1024 * 1024
 
 
 class FetchError(RuntimeError):
@@ -52,9 +57,12 @@ class UrllibFetcher:
     def fetch_json(self, url: str) -> Mapping[str, Any]:
         try:
             with urllib.request.urlopen(url, timeout=self._timeout) as resp:  # noqa: S310 (LAN URL)
-                raw = resp.read()
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+                raw = resp.read(MAX_FETCH_BYTES + 1)
+        # HTTPException (a truncated or garbled reply) is not an OSError, so it used to escape.
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             raise FetchError(f"could not fetch {url}: {exc}") from exc
+        if len(raw) > MAX_FETCH_BYTES:
+            raise FetchError(f"response from {url} is larger than {MAX_FETCH_BYTES} bytes")
         try:
             data = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:

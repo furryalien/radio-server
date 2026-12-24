@@ -24,6 +24,8 @@ from typing import Mapping
 import pyotp
 import tomlkit
 
+from ._atomic import write_text_atomic
+
 __all__ = [
     "Secrets",
     "load_secrets",
@@ -177,13 +179,9 @@ def save_secret(path: str | Path, name: str, value: str) -> None:
     for secret_name in (*KNOWN_SECRETS, *sorted(k for k in existing if _is_mumble_password(k))):
         if existing.get(secret_name):
             doc[secret_name] = existing[secret_name]
-    # Open with 0600 from the start, then chmod to tighten a pre-existing looser file too.
-    fd = os.open(secrets_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, tomlkit.dumps(doc).encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.chmod(secrets_path, 0o600)
+    # Atomic (ADR 0187): this file holds every other secret too, so an interrupted write lost all of
+    # them. 0600 from creation, which also tightens a pre-existing looser file.
+    write_text_atomic(secrets_path, tomlkit.dumps(doc), mode=0o600)
 
 
 def rotate(path: str | Path, name: str) -> str:

@@ -12,7 +12,6 @@ from collections import deque
 from collections.abc import Iterable
 
 from .base import (
-    CAT_CAPS,
     FULL_CAPS,
     SHARED_CAPS,
     AudioFormat,

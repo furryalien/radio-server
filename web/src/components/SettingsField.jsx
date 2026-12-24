@@ -20,6 +20,8 @@ function labelFor(key) {
 export default function SettingsField({ spec, value, onChange, error, dirty = false }) {
   const { key, type, choices, required } = spec;
   const needsSetting = required && value === null;
+  // The server refuses these over the network (ADR 0187); an older server sends no flag at all.
+  const locked = spec.editable === false;
 
   const set = (v) => onChange(key, v);
 
@@ -30,6 +32,7 @@ export default function SettingsField({ spec, value, onChange, error, dirty = fa
         <input
           type="checkbox"
           checked={value === true}
+          disabled={locked}
           onChange={(e) => set(e.target.checked)}
         />
         <span className="toggle-track" aria-hidden="true" />
@@ -38,7 +41,7 @@ export default function SettingsField({ spec, value, onChange, error, dirty = fa
     );
   } else if (type === "enum") {
     control = (
-      <select value={value ?? ""} onChange={(e) => set(e.target.value)}>
+      <select value={value ?? ""} disabled={locked} onChange={(e) => set(e.target.value)}>
         {value === null && <option value="">— unset —</option>}
         {(choices ?? []).map((c) => (
           <option key={c} value={c}>
@@ -53,6 +56,7 @@ export default function SettingsField({ spec, value, onChange, error, dirty = fa
         type="number"
         step={type === "integer" ? "1" : "any"}
         value={value ?? ""}
+        disabled={locked}
         placeholder={needsSetting ? "unset" : ""}
         onChange={(e) => {
           const raw = e.target.value;
@@ -67,6 +71,7 @@ export default function SettingsField({ spec, value, onChange, error, dirty = fa
       <input
         type="text"
         value={value ?? ""}
+        disabled={locked}
         placeholder={needsSetting ? "unset — needs setting" : ""}
         onChange={(e) => set(e.target.value === "" ? null : e.target.value)}
       />
@@ -84,6 +89,11 @@ export default function SettingsField({ spec, value, onChange, error, dirty = fa
       </div>
       <div className="setting-control">{control}</div>
       <p className="setting-desc muted">{spec.description}</p>
+      {locked && (
+        <p className="muted">
+          Read-only here: change it in <code>radio.toml</code> on the server.
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
