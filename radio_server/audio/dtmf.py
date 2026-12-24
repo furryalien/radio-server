@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import atexit
 import queue
-import shutil
+import shutil  # noqa: F401  (patched by test_auto_decode to prove `auto` never probes PATH)
 import subprocess
 import threading
 import time

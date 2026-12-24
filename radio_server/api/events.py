@@ -149,6 +149,14 @@ def overflow_event(missed: int, queue_maxsize: int) -> Event:
     return Event(type="overflow", data={"missed": missed, "queue_maxsize": queue_maxsize})
 
 
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    """The loop running in the calling thread, or ``None``."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
 class EventHub:
     """A minimal in-process async fan-out for WebSocket subscribers.
 
@@ -163,10 +171,11 @@ class EventHub:
     ledger holds for the hub verbatim — a passive consumer is a place data goes to rest, never a
     place a fault comes from. That is also why "cap it and raise" was rejected in ADR 0180.
 
-    **Loop-thread only.** ``asyncio.Queue`` is not thread-safe, so every caller must already be on
-    the app's event loop; the one cross-thread publisher (the transmitter time-out alarm, fired on a
-    ``threading.Timer``) hops via ``call_soon_threadsafe`` before it gets here. This class does not
-    enforce that — it inherits it, as it always has.
+    **Callable from any thread** (ADR 0187). ``asyncio.Queue`` is not thread-safe, and this used to
+    say "loop-thread only" and name one exception — but FastAPI runs every plain ``def`` route on a
+    worker thread, so ``POST /ptt``, the tuning routes and more were publishing off the loop all
+    along: a waiting subscriber was not reliably woken, and two routes could interleave mid-fan-out.
+    ``publish`` now hands itself to the loop its subscribers live on when it is called elsewhere.
     """
 
     def __init__(self, maxsize: int = DEFAULT_EVENT_QUEUE_MAXSIZE) -> None:
@@ -174,6 +183,8 @@ class EventHub:
         #: queue -> its overflow policy. A dict rather than ADR 0011's set because the policy is a
         #: property of the SUBSCRIBER, not of the hub: see :data:`DROP_OLDEST`.
         self._subscribers: dict[asyncio.Queue[Event], str] = {}
+        #: The loop the subscribers' queues belong to; ``None`` until one subscribes from a loop.
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._published = 0
         self._deepest = 0
         self._dropped_subscribers = 0
@@ -188,6 +199,7 @@ class EventHub:
         :data:`DROP_SUBSCRIBER` and close on the notice. ``tests/test_event_hub_bound.py`` pins
         every call site's choice by scanning this source, so the next one has to state it.
         """
+        self._loop = _running_loop() or self._loop
         queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._maxsize)
         self._subscribers[queue] = on_overflow
         return queue
@@ -201,7 +213,17 @@ class EventHub:
         self._subscribers.pop(queue, None)
 
     def publish(self, event: Event) -> None:
-        """Fan ``event`` out to every live subscriber. Never raises."""
+        """Fan ``event`` out to every live subscriber, from any thread. Never raises."""
+        loop = self._loop
+        if loop is not None and loop.is_running() and _running_loop() is not loop:
+            try:
+                loop.call_soon_threadsafe(self._fan_out, event)
+                return
+            except RuntimeError:  # closed since the check: nobody is waiting, so deliver directly
+                pass
+        self._fan_out(event)
+
+    def _fan_out(self, event: Event) -> None:
         self._published += 1
         # A snapshot of the items: `_overflow` can unregister a subscriber mid-fan-out.
         for queue, policy in list(self._subscribers.items()):

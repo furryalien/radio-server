@@ -17,6 +17,7 @@ running server — every write response says which values need a restart.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import asdict
 from enum import Enum
 from typing import Any
@@ -27,6 +28,7 @@ from pydantic import BaseModel
 
 from ..auth import TotpVerifier
 from ..config import (
+    BACKEND_BLOCK_GROUPS,
     BY_KEY,
     KNOWN_SECRETS,
     SETTINGS,
@@ -123,6 +125,7 @@ def _serialize_setting(spec: SettingSpec, settings: Any) -> dict[str, Any]:
         "value": _json_value(settings.get(spec.key)) if settings.is_set(spec.key) else None,
         "required": spec.required,
         "advanced": spec.advanced,
+        "editable": not spec.host_only,
         "description": spec.description,
     }
     if choices is not None:
@@ -148,12 +151,33 @@ def _secrets_presence(app: FastAPI) -> dict[str, dict[str, bool]]:
     }
 
 
+#: Shortest API token an operator may choose. Nothing rate-limits the LAN plane, so length is the
+#: only thing standing between a guess and a keyed transmitter; the generated one is 43.
+MIN_API_TOKEN_LENGTH = 16
+
+
+def _check_api_token(token: str) -> None:
+    """Refuse a token that is guessable, or that no client could send back (ADR 0187).
+
+    The second is a lockout rather than a weakness: a token with a space, a newline or a non-ASCII
+    character saves fine and then cannot be presented in an ``Authorization`` header after restart.
+    """
+    if not all("!" <= ch <= "~" for ch in token):
+        raise _bad_request("the API token may only contain printable ASCII characters, no spaces")
+    if len(token) < MIN_API_TOKEN_LENGTH:
+        raise _bad_request(f"the API token must be at least {MIN_API_TOKEN_LENGTH} characters")
+
+
 def _bad_request(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
 def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
     """Attach the settings + secret-rotation routes to the token-gated ``api`` router."""
+
+    # Every write below is read-modify-write on a whole file, and FastAPI runs these plain `def`
+    # routes on a thread pool — so two saves at once could each drop the other's change (ADR 0187).
+    write_lock = threading.Lock()
 
     @api.get("/settings")
     def get_settings() -> dict[str, Any]:
@@ -181,19 +205,48 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
                 )
             if key not in BY_KEY:
                 raise _bad_request(f"unknown setting {key!r}")
-        # Validate the WHOLE patch atomically by resolving {current values} | patch. resolve_settings
-        # coerces/range-checks every value and raises (naming the bad key) BEFORE any file write.
-        current = app.state.settings
-        base = {spec.key: current.get(spec.key) for spec in SETTINGS if current.is_set(spec.key)}
-        try:
-            # Carry the [plugins.*] extra channel (ADR 0051) through: `base` is schema-only, so without
-            # `extra=` a save would strip every local plugin's config off the live `app.state.settings`
-            # until a restart — the same defect the backend switch had (ADR 0078).
-            new = resolve_settings({**base, **patch}, extra=current.extras())
-        except (RuntimeError, ZoneInfoNotFoundError) as exc:
-            raise _bad_request(str(exc)) from exc  # atomic: nothing written
-        save_settings(new, app.state.config_path)
-        app.state.settings = new  # so GET reflects the persisted file (display; run is unchanged)
+            if BY_KEY[key].host_only:
+                raise _bad_request(
+                    f"{key!r} decides what this computer runs, serves or writes, so it cannot be "
+                    "changed over the network; edit radio.toml on the server"
+                )
+            # A list or table would be str()'d into the file by the string coercers.
+            if isinstance(patch[key], (list, dict)):
+                raise _bad_request(f"{key!r} must be a single value")
+        with write_lock:
+            # Validate the WHOLE patch atomically by resolving {current values} | patch.
+            # resolve_settings coerces/range-checks every value and raises (naming the bad key)
+            # BEFORE any file write.
+            current = app.state.settings
+            # Only declared backends' keys: an undeclared one's defaults read as `is_set`, and
+            # carrying them would declare it — a phantom switch target, and a 500 from
+            # `/radio/backends` for one with required keys. `/radio/select` has the same filter.
+            configured = current.configured_backend_names()
+            base = {
+                spec.key: current.get(spec.key)
+                for spec in SETTINGS
+                if current.is_set(spec.key)
+                and (spec.group not in BACKEND_BLOCK_GROUPS or spec.group in configured)
+            }
+            try:
+                # Carry the [plugins.*] extra channel (ADR 0051) through: `base` is schema-only, so
+                # without `extra=` a save would strip every local plugin's config off the live
+                # `app.state.settings` until a restart — the same defect the backend switch had
+                # (ADR 0078).
+                new = resolve_settings({**base, **patch}, extra=current.extras())
+            except (RuntimeError, ZoneInfoNotFoundError) as exc:
+                raise _bad_request(str(exc)) from exc  # atomic: nothing written
+            # A backend missing a required key is not persisted (ADR 0114), so accepting the patch
+            # would report a save that never happened.
+            for spec in SETTINGS:
+                if (
+                    spec.required
+                    and spec.group in BACKEND_BLOCK_GROUPS & new.configured_backend_names()
+                    and not new.is_set(spec.key)
+                ):
+                    raise _bad_request(f"{spec.key!r} must be set too, or {spec.group} cannot be used")
+            save_settings(new, app.state.config_path)
+            app.state.settings = new  # so GET reflects the persisted file (display; run unchanged)
         changed = sorted(patch)
         return {"updated": changed, "restart_required": changed, "apply": "restart"}
 
@@ -251,7 +304,8 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
             )
         except RuntimeError as exc:
             raise _bad_request(str(exc)) from exc
-        save_mumble_servers([_entry_to_table(e) for e in entries], app.state.config_path)
+        with write_lock:
+            save_mumble_servers([_entry_to_table(e) for e in entries], app.state.config_path)
         return {
             "servers": _serialize_entries(entries),
             "restart_required": True,
@@ -272,7 +326,8 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
                 detail=f"unknown mumble entry {name!r}",
             )
         try:
-            save_secret(app.state.secrets_path, mumble_password_secret(slug), body.password)
+            with write_lock:
+                save_secret(app.state.secrets_path, mumble_password_secret(slug), body.password)
         except ValueError as exc:
             raise _bad_request(str(exc)) from exc
         return {"set": True, "restart_required": True}
@@ -281,10 +336,13 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
     def rotate_api_token(body: ApiTokenRotate | None = None) -> dict[str, Any]:
         provided = body.token if (body and body.token) else None
         if provided:
-            save_secret(app.state.secrets_path, "api_token", provided)
-            token = provided
-        else:
-            token = rotate(app.state.secrets_path, "api_token")
+            _check_api_token(provided)
+        with write_lock:
+            if provided:
+                save_secret(app.state.secrets_path, "api_token", provided)
+                token = provided
+            else:
+                token = rotate(app.state.secrets_path, "api_token")
         return {
             "api_token": token,
             "restart_required": True,
@@ -300,17 +358,19 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
         # 0600 secrets channel and is never read back (GET reports presence only). Validate it is a
         # 6-digit code here — the fixed login code is keyed as 6 DTMF digits, matching TOTP's width.
         code = body.code.strip()
-        if len(code) != 6 or not code.isdigit():
+        if len(code) != 6 or not (code.isascii() and code.isdigit()):
             raise _bad_request("the fixed login code must be exactly 6 digits (0-9)")
         try:
-            save_secret(app.state.secrets_path, "fixed_code", code)
+            with write_lock:
+                save_secret(app.state.secrets_path, "fixed_code", code)
         except ValueError as exc:
             raise _bad_request(str(exc)) from exc
         return {"set": True, "restart_required": True}
 
     @api.post("/settings/secrets/totp/enroll")
     def enroll_totp(body: TotpEnroll | None = None) -> dict[str, Any]:
-        secret = rotate(app.state.secrets_path, "totp_secret")  # always a fresh secret
+        with write_lock:
+            secret = rotate(app.state.secrets_path, "totp_secret")  # always a fresh secret
         account = body.account if (body and body.account) else "radio-server"
         uri = TotpVerifier(secret).provisioning_uri(account)
         return {

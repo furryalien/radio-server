@@ -10,11 +10,15 @@ Command dispatch itself is cycle 3 — the hook is injectable and stubbed here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import logging
+from dataclasses import dataclass
 from enum import StrEnum
 from collections.abc import Callable
 
 from .totp import Clock, TotpVerifier
+
+
+log = logging.getLogger(__name__)
 
 
 class SessionState(StrEnum):
@@ -61,6 +65,16 @@ def _unwired_dispatch(digits: str, session: Session) -> object:
 Dispatch = Callable[[str, "Session"], object]
 
 
+#: Digits in a login code, TOTP or fixed. Only an entry this long is a guess at one.
+LOGIN_CODE_DIGITS = 6
+#: Wrong codes in a row that start a lockout, and how long it lasts (ADR 0187). A six-digit code has
+#: a million values and DTMF sends one in about a second, so an unattended station could simply be
+#: walked through them. Five tries a minute turns days into months for a fixed code, while costing
+#: somebody who mistyped at most a minute.
+MAX_LOGIN_FAILURES = 5
+LOGIN_LOCKOUT_SECONDS = 60.0
+
+
 class AuthGate:
     """Routes DTMF digit strings by session state; owns the timeout clock.
 
@@ -76,6 +90,8 @@ class AuthGate:
         clock: Clock | None = None,
         dispatch: Dispatch = _unwired_dispatch,
         enforce: bool = True,
+        max_failures: int = MAX_LOGIN_FAILURES,
+        lockout: float = LOGIN_LOCKOUT_SECONDS,
     ) -> None:
         if clock is None:
             import time
@@ -89,6 +105,42 @@ class AuthGate:
         #: dispatch with no code, no burn, and no rejection — the session is implicitly
         #: authenticated. `verifier` may be None in that mode (it is never consulted).
         self._enforce = enforce
+        self._max_failures = max_failures
+        self._lockout = lockout
+        self._failures = 0
+        self._locked_at: float | None = None
+
+    def _locked_out(self, now: float) -> bool:
+        """Whether guessing is suspended. A clock stepped backwards ends a lockout, never extends it."""
+        if self._locked_at is None:
+            return False
+        if 0 <= now - self._locked_at < self._lockout:
+            return True
+        self._locked_at = None
+        return False
+
+    def _verify(self, digits: str, now: float) -> bool:
+        """Check a login code, suspending checks after repeated wrong ones (ADR 0187).
+
+        During a lockout the code is not looked at, so a correct one is not burned either and still
+        works afterwards. Shorter entries — an expired session's `2#`, a noise decode — are rejected
+        but never counted, so they cannot lock an operator out. The web UI's `open` is unaffected.
+        """
+        if self._locked_out(now):
+            return False
+        if self._verifier.verify_and_burn(digits, now):
+            self._failures = 0
+            return True
+        if len(digits) >= LOGIN_CODE_DIGITS:
+            self._failures += 1
+            if self._failures >= self._max_failures:
+                self._failures = 0
+                self._locked_at = now
+                log.warning(
+                    "%d wrong login codes in a row over the air; ignoring logins for %.0f s",
+                    self._max_failures, self._lockout,
+                )
+        return False
 
     def expire_if_idle(self, session: Session, now: float | None = None) -> bool:
         """Drop an authenticated session that has been idle past the timeout.
@@ -158,7 +210,7 @@ class AuthGate:
             return Outcome(OutcomeKind.COMMAND, detail=result)
 
         if not session.authenticated:
-            if self._verifier.verify_and_burn(digits, now):
+            if self._verify(digits, now):
                 session.state = SessionState.AUTHENTICATED
                 return Outcome(OutcomeKind.ACCEPTED)
             return Outcome(OutcomeKind.REJECTED)

@@ -45,5 +45,5 @@ def create_radio(backend: str, **kwargs) -> Radio:
         cls = REGISTRY[backend]
     except KeyError:
         known = ", ".join(available_backends())
-        raise ValueError(f"unknown backend {backend!r}; known backends: {known}")
+        raise ValueError(f"unknown backend {backend!r}; known backends: {known}") from None
     return cls(**kwargs)

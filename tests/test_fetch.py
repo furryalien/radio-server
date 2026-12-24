@@ -39,7 +39,7 @@ def test_urllib_fetcher_wraps_connection_errors(monkeypatch):
 
 def test_urllib_fetcher_wraps_bad_json(monkeypatch):
     class _Resp:
-        def read(self):
+        def read(self, size=-1):
             return b"not json"
 
         def __enter__(self):
@@ -55,7 +55,7 @@ def test_urllib_fetcher_wraps_bad_json(monkeypatch):
 
 def test_urllib_fetcher_rejects_non_object_json(monkeypatch):
     class _Resp:
-        def read(self):
+        def read(self, size=-1):
             return b"[1, 2, 3]"  # valid JSON, but a list, not an object
 
         def __enter__(self):

@@ -120,7 +120,7 @@ if ((Test-Path 'web\dist\index.html') -and (-not $ForceWeb)) {
   Ok "already built (use -ForceWeb to rebuild)"
 } else {
   Push-Location web
-  npm install
+  npm ci
   npm run build
   Pop-Location
   Ok "control panel built"
@@ -134,6 +134,11 @@ if (Test-Path 'radio.toml') {
   Copy-Item 'radio.toml.example' 'radio.toml'
   Info "wrote radio.toml (starts on the practice radio, already pointed at the demo server)"
   $callsign = Read-Host "  Your FCC callsign (needed before transmitting; press Enter to skip for now)"
+  # A stray quote or slash would write a config the server cannot read.
+  if ($callsign -match '[^A-Za-z0-9]') {
+    Info "'$callsign' has characters a callsign can't contain — skipping it."
+    $callsign = ""
+  }
   if ($callsign) {
     $up = $callsign.ToUpper()
     $lines = Get-Content 'radio.toml'

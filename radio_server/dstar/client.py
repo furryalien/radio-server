@@ -232,6 +232,8 @@ class UdpGatewayClient:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._registered = False
+        self._gateway_ip: str | None = None  # resolved on first use, on the reader thread
+        self._foreign_packets = 0
         self._last_poll = 0.0
         self._lock = threading.Lock()
 
@@ -297,12 +299,34 @@ class UdpGatewayClient:
             if sock is None:
                 break
             try:
-                data, _ = sock.recvfrom(_RECV_SIZE)
+                data, addr = sock.recvfrom(_RECV_SIZE)
             except (OSError, ValueError):
                 data = b""
-            if data:
+            if data and self._from_gateway(addr):
                 self._handle_packet(data)
             self._tick(self._clock())
+
+    def _from_gateway(self, addr: tuple) -> bool:
+        """Whether a datagram came from the configured gateway (ADR 0187).
+
+        The socket is bound on every interface and DSRP carries no authentication, so without this
+        any host that could reach the port could speak as the reflector — voice this station then
+        plays, or relays — or just hold ``registered`` true while the real gateway was down.
+        """
+        if self._gateway_ip is None:
+            try:
+                self._gateway_ip = socket.gethostbyname(self._gateway[0])
+            except OSError:
+                return False  # retried on the next packet
+        if addr[0] == self._gateway_ip:
+            return True
+        if self._foreign_packets == 0:
+            log.warning(
+                "dstar: ignoring packets from %s; only the gateway at %s is accepted",
+                addr[0], self._gateway_ip,
+            )
+        self._foreign_packets += 1
+        return False
 
     def _handle_packet(self, data: bytes) -> None:
         msg = dsrp.parse(data)

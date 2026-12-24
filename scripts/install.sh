@@ -150,7 +150,7 @@ step "Building the control panel"
 if [ -f web/dist/index.html ] && [ "$FORCE_WEB" -eq 0 ]; then
   ok "already built (use --force-web to rebuild)"
 else
-  ( cd web && npm install && npm run build )
+  ( cd web && npm ci && npm run build )
   ok "control panel built"
 fi
 
@@ -162,6 +162,13 @@ else
   cp radio.toml.example radio.toml
   info "wrote radio.toml (starts on the practice radio, already pointed at the demo server)"
   callsign="$(ask "  Your FCC callsign (needed before transmitting; press Enter to skip for now):" "")"
+  # It goes into a sed expression and a quoted TOML string, so a stray quote or slash (a typo, or
+  # "W1AW/P") would write a config the server cannot read.
+  case "$callsign" in
+    *[!A-Za-z0-9]*)
+      warn "'$callsign' has characters a callsign can't contain — skipping it."
+      callsign="" ;;
+  esac
   if [ -n "$callsign" ]; then
     # Uncomment/replace the callsign line in the freshly-copied example.
     up="$(printf '%s' "$callsign" | tr '[:lower:]' '[:upper:]')"

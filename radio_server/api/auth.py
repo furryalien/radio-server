@@ -28,11 +28,14 @@ def token_matches(presented: str | None, expected: str) -> bool:
     """Constant-time compare a presented token against the configured one.
 
     `hmac.compare_digest` avoids leaking the token via timing. A missing/empty presented
-    token never matches.
+    token never matches. Compared as bytes: `compare_digest` raises `TypeError` on a non-ASCII
+    `str`, which turned a stray byte in a pasted token into a 500 instead of a 401.
     """
     if not presented:
         return False
-    return hmac.compare_digest(presented, expected)
+    return hmac.compare_digest(
+        presented.encode("utf-8", "surrogatepass"), expected.encode("utf-8", "surrogatepass")
+    )
 
 
 def bearer_token(authorization: str | None) -> str | None:
