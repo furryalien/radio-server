@@ -22,6 +22,11 @@ Open the control panel the same way as in [Try it first](getting-started.md): go
 
 - **Monitor** — plays what the radio is hearing, through your computer's speakers. Browsers won't
   play sound until you ask them to, so you click **Listen (receive audio)** once to start it.
+  - The **Audio waterfall** below it then draws that sound: pitch across, newest at the top. It shows
+    the channel you are on, not the rest of the band.
+  - **Playback squelch** silences static in your browser, so the radio's own squelch can stay open. Start
+    at 3. Raise it if static gets through; lower it if weak voices are cut. Keep the radio's own squelch
+    closed if you record or link to a network, because the server still receives the static.
   (Nothing plays until you do — that's normal.)
 - **Talk** — transmits by letting you speak into **your computer's microphone**. Click and hold to
   talk; radio-server keys the transmitter for you. Two things worth knowing:

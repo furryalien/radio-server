@@ -18,6 +18,7 @@
 // buffered tail — so we ramp the gain to 0 immediately so you never hear yourself gate in/out.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MAX_LEVEL, PlaybackSquelch } from "./squelch.js";
 
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 10000;
@@ -40,6 +41,18 @@ function readVolume() {
   }
 }
 
+// Playback squelch level (ADR 0192), 0 (off) to MAX_LEVEL, remembered per browser like the volume.
+const SQUELCH_KEY = "radio.rxSquelch";
+const clampSquelch = (v) => (Number.isFinite(v) ? Math.min(MAX_LEVEL, Math.max(0, Math.round(v))) : 0);
+
+function readSquelch() {
+  try {
+    return clampSquelch(Number.parseFloat(window.localStorage.getItem(SQUELCH_KEY)));
+  } catch {
+    return 0;
+  }
+}
+
 function rxUrl(token, path) {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${window.location.host}${path}?token=${encodeURIComponent(token)}`;
@@ -48,11 +61,19 @@ function rxUrl(token, path) {
 // `conn` is one of: "idle" (not listening) | "connecting" | "open" | "reconnecting".
 // `path` selects the RX source: the RF radio (default) or the Mumble channel (ADR 0050); the
 // transport, 48 kHz format, mute, and reconnect are identical either way.
-export function useRxAudio(token, { onAuthError, forceMute = false, path = "/audio/rx" } = {}) {
+// `squelchable` is false for the network sources, which carry no radio static to squelch.
+export function useRxAudio(
+  token,
+  { onAuthError, forceMute = false, path = "/audio/rx", squelchable = true } = {},
+) {
   const [listening, setListening] = useState(false);
   const [conn, setConn] = useState("idle");
   const [muted, setMuted] = useState(false);
   const [volume, setVolumeState] = useState(readVolume);
+  // The spectrum tap for the waterfall (ADR 0191); null whenever nothing is playing.
+  const [analyser, setAnalyser] = useState(null);
+  const [squelch, setSquelchState] = useState(readSquelch);
+  const [squelchOpen, setSquelchOpen] = useState(true);
 
   // All mutable engine state lives here so the imperative callbacks don't re-render on every frame.
   const ref = useRef(null);
@@ -75,6 +96,34 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
       s.gain.gain.setValueAtTime(target, s.ctx.currentTime);
     }
   }, []);
+
+  // The squelch has a gain of its own, so it never disturbs mute or volume. Each frame is judged as
+  // it arrives and heard about 150 ms later, after the jitter buffer: that head start is what keeps
+  // the first syllable.
+  const applySquelch = useCallback(() => {
+    const s = ref.current;
+    if (!s.gate || s.gateOpen === s.squelch.open) return;
+    s.gateOpen = s.squelch.open;
+    s.gate.gain.setTargetAtTime(s.gateOpen ? 1 : 0, s.ctx.currentTime, 0.005); // no click
+    setSquelchOpen(s.gateOpen);
+  }, []);
+
+  const setSquelch = useCallback(
+    (v) => {
+      const level = clampSquelch(v);
+      setSquelchState(level);
+      if (ref.current.squelch) {
+        ref.current.squelch.level = squelchable ? level : 0;
+        applySquelch();
+      }
+      try {
+        window.localStorage.setItem(SQUELCH_KEY, String(level));
+      } catch {
+        /* storage unavailable — the level still applies for this session */
+      }
+    },
+    [applySquelch, squelchable],
+  );
 
   // Applied live so toggling `forceMute` mid-listen ramps the running graph immediately.
   useEffect(() => {
@@ -129,6 +178,7 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
       }
       s.gain = null;
     }
+    s.gate = null; // disconnected with the context below
     if (s.ctx) {
       try {
         s.ctx.close();
@@ -137,6 +187,7 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
       }
       s.ctx = null;
     }
+    setAnalyser(null);
     setListening(false);
     setConn("idle");
   }, []);
@@ -172,10 +223,27 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
       const gain = new GainNode(ctx, {
         gain: mutedRef.current || forceMuteRef.current ? 0 : volumeRef.current,
       });
-      node.connect(gain).connect(ctx.destination);
+      // The saved level is read here, not closed over, so moving the slider does not rebuild `listen`.
+      const detector = new PlaybackSquelch(squelchable ? readSquelch() : 0);
+      const gate = new GainNode(ctx, { gain: detector.open ? 1 : 0 });
+      node.connect(gate).connect(gain).connect(ctx.destination);
+      // Ahead of all three, so squelch, volume and mute do not change the picture. No smoothing: each row
+      // should show its own moment.
+      const tap = new AnalyserNode(ctx, {
+        fftSize: 4096,
+        smoothingTimeConstant: 0,
+        minDecibels: -95,
+        maxDecibels: -25,
+      });
+      node.connect(tap);
+      setAnalyser(tap);
       s.ctx = ctx;
       s.node = node;
       s.gain = gain;
+      s.gate = gate;
+      s.squelch = detector;
+      s.gateOpen = detector.open;
+      setSquelchOpen(detector.open);
     } catch (e) {
       // No worklet / no audio device / blocked context — fail clean back to idle.
       // eslint-disable-next-line no-console
@@ -218,6 +286,10 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
         for (let i = 0; i < i16.length; i++) {
           f32[i] = i16[i] / 32768;
         }
+        if (s.squelch) {
+          s.squelch.push(f32);
+          applySquelch();
+        }
         if (s.node) s.node.port.postMessage(f32, [f32.buffer]);
       };
 
@@ -247,7 +319,7 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
     // `path` MUST stay in the deps: it selects the RX endpoint (RF vs Mumble, ADR 0050), and the
     // socket URL is built from the closed-over value. Drop it and `listen` freezes to the mount-time
     // path, so switching to Mumble mode would keep opening `/audio/rx`.
-  }, [token, path, stop]);
+  }, [token, path, stop, squelchable, applySquelch]);
 
   const toggleMute = useCallback(() => {
     setMuted((m) => {
@@ -261,5 +333,18 @@ export function useRxAudio(token, { onAuthError, forceMute = false, path = "/aud
   // Tear everything down on unmount (e.g. a re-auth drops back to the token gate).
   useEffect(() => stop, [stop]);
 
-  return { listening, conn, muted, volume, setVolume, listen, stop, toggleMute };
+  return {
+    analyser,
+    listening,
+    conn,
+    muted,
+    volume,
+    setVolume,
+    squelch,
+    setSquelch,
+    squelchOpen,
+    listen,
+    stop,
+    toggleMute,
+  };
 }

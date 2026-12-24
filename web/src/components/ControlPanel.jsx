@@ -18,6 +18,7 @@ import useSlots from "../useSlots.js";
 import StatusPanel from "./StatusPanel.jsx";
 import ListenControl from "./ListenControl.jsx";
 import TalkControl from "./TalkControl.jsx";
+import Waterfall from "./Waterfall.jsx";
 import TuneControls from "./TuneControls.jsx";
 import ScanControl from "./ScanControl.jsx";
 import PresetControl from "./PresetControl.jsx";
@@ -96,6 +97,7 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
   // tail — so we force-mute the monitor the instant we key (ADR 0024). Gated on our own talk, not
   // the global `transmitting`, so a remote operator's TX doesn't mute our monitor.
   const [talking, setTalking] = useState(false);
+  const [analyser, setAnalyser] = useState(null); // the Monitor's audio, for the waterfall (ADR 0191)
 
   const actionHooks = { onAuthError, onUnsupported };
   // `set_modulation` is in the list defensively. No backend advertises it without the others (it only
@@ -244,6 +246,7 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
                 mumbleMode={mumbleMode}
                 dstarMode={dstarMode}
                 onAuthError={onAuthError}
+                onAnalyser={setAnalyser}
               />
               <TalkControl
                 token={client.token}
@@ -255,6 +258,7 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
                 hasCap={hasCap}
               />
             </div>
+            <Waterfall analyser={analyser} />
           </section>
 
           <div className="grid">

@@ -1,6 +1,18 @@
 # Handoff
 
-## Repeaters, edited in the browser (2026-12-24, latest)
+## A playback squelch (2026-12-24, latest)
+
+ADR 0192, branch `adr-0187-hardening-review`. The Monitor card has a **Playback squelch** slider, so the
+radio's own squelch can stay open. It tells static from speech by spectrum shape, in the browser only.
+The thresholds were set with simulated static and recorded speech, not yet with a real radio.
+
+## An audio waterfall (2026-12-24)
+
+ADR 0191, branch `adr-0187-hardening-review`. The Control page draws the received audio's spectrum
+(0-4 kHz, last 8 s) from the Monitor's own stream. Browser only; no server change. It is not a view of
+the band, which the AIOC cable cannot supply.
+
+## Repeaters, edited in the browser (2026-12-24)
 
 ADR 0190, branch `adr-0187-hardening-review`. **Settings → Channels and repeaters** adds, changes,
 reorders and removes `[[presets]]` through `GET`/`PUT /settings/presets`. A save is live at once.

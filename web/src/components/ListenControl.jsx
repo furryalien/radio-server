@@ -11,6 +11,7 @@
 // the instant we key so the ~500 ms of already-buffered RX audio doesn't play us hearing ourselves.
 
 import { useEffect, useRef } from "react";
+import { MAX_LEVEL } from "../squelch.js";
 import { useRxAudio } from "../useRxAudio.js";
 
 export default function ListenControl({
@@ -22,16 +23,37 @@ export default function ListenControl({
   mumbleMode = false,
   dstarMode = false,
   onAuthError,
+  onAnalyser,
 }) {
   // ADR 0050/0088: with a Mumble link or a D-STAR reflector as the browser's audio target, the
   // monitor plays that channel instead of RF — same hook, different source endpoint. D-STAR wins if
   // both apply. The `paused` half-duplex note is RF-only (network peers never blind the monitor on TX).
   const source = dstarMode ? "dstar" : mumbleMode ? "mumble" : "rf";
-  const { listening, conn, muted, volume, setVolume, listen, stop, toggleMute } = useRxAudio(token, {
+  const {
+    analyser,
+    listening,
+    conn,
+    muted,
+    volume,
+    setVolume,
+    squelch,
+    setSquelch,
+    squelchOpen,
+    listen,
+    stop,
+    toggleMute,
+  } = useRxAudio(token, {
     onAuthError,
     forceMute: suspendedLocally,
+    squelchable: source === "rf",
     path: { dstar: "/audio/dstar/rx", mumble: "/audio/mumble/rx", rf: "/audio/rx" }[source],
   });
+
+  // The waterfall (ADR 0191) is drawn elsewhere on the page from this stream.
+  useEffect(() => {
+    onAnalyser?.(analyser);
+    return () => onAnalyser?.(null);
+  }, [analyser, onAnalyser]);
 
   // On a source change (link connect/disconnect, or a D-STAR node) the endpoint changes; stop the
   // stream so the next Listen re-opens against the right one (the operator re-clicks — simplest switch).
@@ -92,6 +114,27 @@ export default function ListenControl({
               source
             ]}
       </button>
+
+      {source === "rf" && (
+        <div className="rx-squelch">
+          <label className="rx-volume" title="Silences static in this browser. The radio's own squelch is not changed.">
+            <span className="rx-volume-label">Playback squelch</span>
+            <input
+              type="range"
+              min="0"
+              max={MAX_LEVEL}
+              value={squelch}
+              onChange={(e) => setSquelch(Number(e.target.value))}
+              aria-label="Playback squelch"
+              aria-valuetext={squelch === 0 ? "off" : String(squelch)}
+            />
+            <span className="rx-squelch-level">{squelch === 0 ? "Off" : squelch}</span>
+          </label>
+          {listening && !paused && squelch > 0 && (
+            <span className="muted">{squelchOpen ? "Playing" : "Silent: no signal"}</span>
+          )}
+        </div>
+      )}
 
       {paused && (
         <div className="notice notice-rx-paused" role="status">
