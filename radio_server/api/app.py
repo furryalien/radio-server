@@ -39,7 +39,7 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from ..activity import (
     AudioLevelGate,
@@ -341,6 +341,12 @@ class BroadcastFmBody(BaseModel):
     #: band 0 is the broadcast band nearly every host wants; the byte is still sent **explicitly**,
     #: since the firmware's own field is two bits wide and would clamp a bad one in silence.
     band: int = 0
+
+
+class RadioSettingsBody(BaseModel):
+    """The radio's own settings to change, by key (ADR 0189)."""
+
+    values: dict[str, StrictInt]
 
 
 class TunePersistBody(BaseModel):
@@ -1934,9 +1940,9 @@ def create_app(
     # Named host-side {frequency, tone?, mode} tuning entries from the [[presets]] channel,
     # applied through the same CAT surface as the tuning routes above. Read-only listing plus a
     # capability-gated apply; both feed the SAME reactive path (`status_event`, ADR 0076/0077) —
-    # no parallel store. `presets` is a captured local (file-derived, stable across a switch); the
+    # no parallel store. `app.state.presets` is replaced whole by a save (ADR 0190); the
     # apply route reads the live `radio`/`arbiter`/`scan_runner` locals so it stays switch-safe.
-    _presets_by_name = {p.name.casefold(): p for p in presets}
+    app.state.presets = tuple(presets)
 
     @api.get("/presets")
     def list_presets() -> dict:
@@ -1945,7 +1951,7 @@ def create_app(
         # the UI use. Pure read: no state push. An audio-only backend reports every field skipped.
         caps = radio.capabilities()
         out = []
-        for preset in presets:
+        for preset in app.state.presets:
             honoured, unsupported = split_preset_fields(preset, caps)
             out.append(
                 {
@@ -1958,6 +1964,9 @@ def create_app(
                     "tx_tone": preset.tx_tone,
                     "rx_tone": preset.rx_tone,
                     "mode": preset.mode,
+                    "modulation": preset.modulation,
+                    "power": preset.power,
+                    "notes": preset.notes,
                     "honoured": honoured,
                     "unsupported": unsupported,
                 }
@@ -1971,7 +1980,8 @@ def create_app(
         # /frequency (guardrail 3). Refuses mid-TX (409 — the arbiter's refuse-don't-key posture, ADR
         # 0017) and stops a running scan first (ADR 0028; the scan owns tuning). tone/mode are applied
         # only where the backend advertises them; anything skipped is reported, never silent.
-        preset = _presets_by_name.get(body.name.casefold())
+        wanted = body.name.casefold()
+        preset = next((p for p in app.state.presets if p.name.casefold() == wanted), None)
         if preset is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -2183,6 +2193,43 @@ def create_app(
         persist = setter(body.on)
         hub.publish(status_event(radio))
         return {"persist": persist, "status": asdict(radio.status())}
+
+    @api.get("/radio/settings")
+    def get_radio_settings() -> dict:
+        """The radio's own menu settings (ADR 0189). Not ``/settings``, which is this server's.
+
+        A read that is not free: any memory conversation makes the radio ignore PTT for six seconds
+        and cuts an over in progress, so it is refused mid-transmission like a write.
+        """
+        _require_cat(Capability.RADIO_SETTINGS)
+        _refuse_radio_settings_on_air()
+        try:
+            return {"settings": radio.radio_settings()}
+        except UnsupportedCapability as exc:
+            raise _unsupported(exc.capability) from exc
+        finally:
+            hub.publish(status_event(radio))
+
+    @api.patch("/radio/settings")
+    def patch_radio_settings(body: RadioSettingsBody) -> dict:
+        """Change some of them. Stores, verifies, and restarts the radio: about fifteen seconds."""
+        _require_cat(Capability.RADIO_SETTINGS)
+        _refuse_radio_settings_on_air()
+        try:
+            return {"settings": radio.set_radio_settings(body.values)}
+        except UnsupportedCapability as exc:
+            raise _unsupported(exc.capability) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            hub.publish(status_event(radio))
+
+    def _refuse_radio_settings_on_air() -> None:
+        if arbiter.transmitting:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="cannot reach the radio's settings while transmitting",
+            )
 
     @api.post("/controller")
     async def controller_route(body: ControllerBody) -> dict:

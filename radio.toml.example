@@ -707,6 +707,8 @@ port = 10022
 #                 Omitting it is not 'default': it means leave the station's current level
 #                 alone (baofeng.uvk5_power, or whatever the UI last set). Set it on the
 #                 channels where it matters, not on all of them.
+#   notes         optional, your own remark (up to 200 characters). Never sent to a radio.
+# These can also be edited in the browser: Settings, Channels and repeaters (ADR 0190).
 # Importing a CHIRP CSV export writes these for you:
 #   python -m radio_server.chirp my-channels.csv --into radio.toml
 # Apply one with:

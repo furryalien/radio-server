@@ -33,11 +33,13 @@ from ..config import (
     KNOWN_SECRETS,
     SETTINGS,
     load_mumble_servers,
+    load_presets,
     load_secrets,
     load_service_bindings,
     resolve_settings,
     rotate,
     save_mumble_servers,
+    save_presets,
     save_secret,
     save_settings,
 )
@@ -48,6 +50,15 @@ from ..link.entries import (
     resolve_mumble_entries,
     slugify,
     validate_link_digits,
+)
+from ..presets import (
+    CTCSS_TONES,
+    POWER_LEVELS,
+    VALID_MODES,
+    VALID_MODULATIONS,
+    Preset,
+    preset_table,
+    resolve_presets,
 )
 from ..services.plugin import PLUGINS, resolve_bindings
 from ..services.voice_id import ID_MODES
@@ -63,6 +74,12 @@ class MumbleServersBody(BaseModel):
     """The whole ``[[mumble.servers]]`` list (ADR 0042) — a full replace, never a partial patch."""
 
     servers: list[dict[str, Any]]
+
+
+class PresetsBody(BaseModel):
+    """The whole ``[[presets]]`` list (ADR 0190), a full replace."""
+
+    presets: list[dict[str, Any]]
 
 
 class MumblePasswordBody(BaseModel):
@@ -251,6 +268,40 @@ def register_settings_routes(api: APIRouter, app: FastAPI) -> None:
             app.state.settings = new  # so GET reflects the persisted file (display; run unchanged)
         changed = sorted(patch)
         return {"updated": changed, "restart_required": changed, "apply": "restart"}
+
+    # --- the [[presets]] channel list (ADR 0190) ----------------------------------------------
+
+    def _serialize_presets(presets: tuple[Preset, ...]) -> dict[str, Any]:
+        return {
+            "presets": [asdict(p) for p in presets],
+            # Everything the editor offers, so it holds no tone table of its own.
+            "choices": {
+                "tx_tone": sorted(CTCSS_TONES),
+                "mode": sorted(VALID_MODES),
+                "modulation": sorted(VALID_MODULATIONS, reverse=True),
+                "power": [level for level in ("low", "mid", "high") if level in POWER_LEVELS],
+            },
+            "apply": "live",
+        }
+
+    @api.get("/settings/presets")
+    def get_presets_list() -> dict[str, Any]:
+        # The file, not the running list: an import done since startup must appear here, or the next
+        # whole-list save would delete it.
+        return _serialize_presets(resolve_presets(load_presets(app.state.config_path)))
+
+    @api.put("/settings/presets")
+    def put_presets_list(body: PresetsBody) -> dict[str, Any]:
+        """Replace the whole list. Validated before any write, and live at once: a preset is only
+        read when it is applied, so there is nothing to restart."""
+        try:
+            presets = resolve_presets(body.presets)
+        except RuntimeError as exc:
+            raise _bad_request(str(exc).replace("[[presets]] ", "")) from exc
+        with write_lock:
+            save_presets([preset_table(p) for p in presets], app.state.config_path, replace=True)
+            app.state.presets = presets
+        return _serialize_presets(presets)
 
     # --- the [[mumble.servers]] entry list (ADR 0042) — its own channel, like the secrets ------
 

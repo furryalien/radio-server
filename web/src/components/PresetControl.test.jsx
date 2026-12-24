@@ -282,3 +282,12 @@ describe("activePresetName (derivation)", () => {
     ).toBe("Simplex");
   });
 });
+
+describe("the modulation notice (ADR 0190)", () => {
+  const skipped = [{ field: "modulation", capability: "set_modulation" }];
+  it("is silent for an FM channel and kept for an AM one", () => {
+    expect(blockingSkips(skipped, { modulation: "FM" })).toEqual([]);
+    expect(blockingSkips(skipped, { modulation: "AM" })).toEqual(skipped);
+    expect(blockingSkips(skipped, {})).toEqual(skipped);
+  });
+});

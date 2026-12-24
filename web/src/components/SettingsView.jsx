@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, Unauthorized } from "../api.js";
 import SettingsField from "./SettingsField.jsx";
+import PresetsPanel from "./PresetsPanel.jsx";
+import RadioSettingsPanel from "./RadioSettingsPanel.jsx";
 import SecretsPanel from "./SecretsPanel.jsx";
 import MumbleServersPanel from "./MumbleServersPanel.jsx";
 
@@ -101,7 +103,13 @@ function RestartButton({ client, label = "Restart server" }) {
   );
 }
 
-export default function SettingsView({ client, onAuthError, onReauth }) {
+export default function SettingsView({
+  client,
+  onAuthError,
+  onReauth,
+  radioSettings = false,
+  transmitting = false,
+}) {
   const [data, setData] = useState(null); // { settings, secrets, apply }
   const [loadError, setLoadError] = useState(null);
   const [edited, setEdited] = useState({}); // key -> new value (dirty set)
@@ -213,9 +221,14 @@ export default function SettingsView({ client, onAuthError, onReauth }) {
 
   return (
     <div className="settings">
+      {radioSettings && (
+        <RadioSettingsPanel client={client} transmitting={transmitting} onAuthError={onAuthError} />
+      )}
+      <PresetsPanel client={client} onAuthError={onAuthError} />
+
       <div className="settings-intro card">
         <div className="settings-intro-head">
-          <h2 className="settings-title">Settings</h2>
+          <h2 className="settings-title">Server settings</h2>
           {data.restart_available && <RestartButton client={client} />}
         </div>
         <p className="muted">
