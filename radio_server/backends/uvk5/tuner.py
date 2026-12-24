@@ -12,7 +12,7 @@ which reports the frequencies the radio *landed on*, so a tune is a checked oper
 hopeful write.
 
 **`EepromTuner` — write the channel, reboot onto it.** Works on the firmware already on the radio,
-needing no flash at all. Costs a soft reset (a few seconds, and the radio is deaf across it) and a
+needing no dock firmware (but F4HWN 4.x or 5.x, ADR 0188). Costs a soft reset (a few seconds, and the radio is deaf across it) and a
 flash write per change. It exists because the alternative was asking the operator to flash before
 anything worked at all, and because it is the fallback if `0x0873` ever regresses.
 
@@ -56,18 +56,12 @@ from ..base import (
 from . import frames as f
 from .transport import Uvk5Closed, Uvk5Timeout
 from .vfo import (
-    BOOT_INDEX_BLOCK,
-    BOOT_INDEX_LEN,
     FIRMWARE_POWER,
     HZ_PER_UNIT,
     VFO_RECORD_LEN,
+    MemoryLayout,
     VfoImage,
-    attr_addr,
-    attribute_word,
-    freq_channel,
-    pack_boot_indices,
-    unpack_boot_indices,
-    vfo_addr,
+    layout_for_version,
 )
 
 logger = logging.getLogger(__name__)
@@ -907,6 +901,8 @@ class EepromTuner:
         self._timeout = timeout
         self._sleep = sleep
         self._session_ok = False
+        #: Set by every handshake from the version the radio reports, never assumed (ADR 0188).
+        self._layout: MemoryLayout | None = None
 
     def capabilities(self) -> frozenset[Capability]:
         return TUNING_CAPS
@@ -979,9 +975,21 @@ class EepromTuner:
                     "radio before tuning"
                 )
 
-            self._session_ok = True
             version = reply.version.split(b"\x00")[0].decode("ascii", "replace")
-            logger.info("uvk5: dock session established; radio reports %r", version)
+            self._layout = layout_for_version(version)
+            if self._layout is None:
+                self._session_ok = False
+                raise TuneError(
+                    f"the radio reports firmware {version!r}, and this server does not know where "
+                    "that keeps its channels. Nothing was written: a wrong address overwrites saved "
+                    "channels. F4HWN v4.x and v5.x are supported; set baofeng.uvk5_tuner = \"off\" "
+                    "to tune on the radio itself"
+                )
+            self._session_ok = True
+            logger.info(
+                "uvk5: dock session established; radio reports %r (%s memory layout)",
+                version, self._layout.name,
+            )
             return
 
         self._session_ok = False
@@ -1076,34 +1084,40 @@ class EepromTuner:
         self._session_ok = False
         self._hello()
 
+        layout = self._layout
         band = image.band
-        channel = freq_channel(band)
         record = image.pack_eeprom()
         wrote = False
+
+        if layout.enable_350_addr is not None and 350_000_000 <= image.rx_hz < 400_000_000:
+            if self._read(layout.enable_350_addr & ~7, 8)[layout.enable_350_addr & 7] == 0:
+                raise TuneError(
+                    "350-400 MHz reception is switched off in the radio's menu, and it would receive "
+                    "433 MHz instead without saying so — enable 350 on the radio first"
+                )
 
         # The attribute word gates everything. While it reads 0xFFFF the firmware never loads the
         # VFO record at all — it initialises to the band's lower edge and returns
         # (radio.c:302-313) — so the tune would appear to succeed and change nothing.
-        wrote |= self._patch(attr_addr(channel), attribute_word(band).to_bytes(2, "little"))
+        attr = layout.attr_addr(band)
+        chunk = self._read(attr & ~7, 8)
+        current = chunk[attr & 7:(attr & 7) + layout.attr_size]
+        wrote |= self._patch(attr, layout.attribute(band, current))
 
         # BOTH VFO slots, for the reason ADR 0141 cost four cycles to find: which VFO the radio
         # transmits from can be decided by a timer. Writing one and hoping is how half the overs
         # went out somewhere else.
         for vfo_index in (0, 1):
-            wrote |= self._patch(vfo_addr(band, vfo_index), record)
+            wrote |= self._patch(layout.vfo_addr(band, vfo_index), record)
 
         # Frequency mode on this band, for both VFOs. Memory-channel indices are left alone.
-        current = self._read(BOOT_INDEX_BLOCK, BOOT_INDEX_LEN)
-        mr = unpack_boot_indices(current)["mr"]
-        wrote |= self._patch(
-            BOOT_INDEX_BLOCK,
-            pack_boot_indices(screen=(channel, channel), mr=mr, freq=(channel, channel)),
-        )
+        indices = self._read(layout.index_base, layout.index_len)
+        wrote |= self._patch(layout.index_base, layout.select_band(band, indices))
 
         # Verify before anything depends on it. A radio left running the old channel is
         # recoverable; one rebooted onto a half-written record is a puzzle.
         for vfo_index in (0, 1):
-            written = self._read(vfo_addr(band, vfo_index), VFO_RECORD_LEN)
+            written = self._read(layout.vfo_addr(band, vfo_index), VFO_RECORD_LEN)
             if written != record:
                 raise TuneError(
                     f"VFO {vfo_index} read back as {written.hex(' ')}, expected "
@@ -1124,7 +1138,7 @@ class EepromTuner:
         # Confirm it came back, and came back on the channel. Reading its storage is weaker
         # evidence than 0x0874's read-back of live state, and this says so rather than implying
         # otherwise: it proves the record persisted, not that the synthesiser followed it.
-        after = self._read(vfo_addr(band, 0), VFO_RECORD_LEN)
+        after = self._read(self._layout.vfo_addr(band, 0), VFO_RECORD_LEN)
         if after != record:
             raise TuneError(
                 f"after the reboot the radio holds {after.hex(' ')}, not {record.hex(' ')}"

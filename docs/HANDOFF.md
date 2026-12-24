@@ -1,6 +1,19 @@
 # Handoff
 
-## A hardening review (2026-12-24, latest)
+## The memory tuner knew one radio (2026-12-24, latest)
+
+ADR 0188, branch `adr-0187-hardening-review`. `uvk5_tuner = "eeprom"` wrote V3 addresses whatever radio
+was attached. It now picks the layout from the reported firmware (F4HWN 4.x classic, 5.x V3) and
+refuses anything else before touching memory.
+
+**Behaviour change on the V3:** the stored tuning step now fits the channel. It was always 12.5 kHz,
+and the firmware rounds to it, so off-grid channels such as 146.520 loaded 1.25 kHz low. Taken from
+source, **not measured on a V3**.
+
+One real tune on a classic radio (F4HWN v4.3) passed: 13.8 s, 9 bytes changed, exact read-back after
+the restart. **Next on the bench:** the frequency on the air, and a repeater offset with tone.
+
+## A hardening review (2026-12-24)
 
 ADR 0187, branch `adr-0187-hardening-review`, from master **0a6671a**. Reviewed and tested on the mock
 backend only; **no radio was attached**.

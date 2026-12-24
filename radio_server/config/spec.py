@@ -881,7 +881,8 @@ _BASE_SETTINGS: tuple[SettingSpec, ...] = (
         "lockout, which the UI shows and /status reports as tx_ready_in. 'setvfo' is the 0x0873 "
         "frame alone: instant and no flash wear, but the tune lives in RAM and is gone when the "
         "radio is switched off. 'eeprom' writes the channel and soft-resets onto it — the only one "
-        "that works on stock firmware, at about fourteen seconds per change. Not auto-detected: "
+        "that needs no dock firmware, at about fourteen seconds per change. It needs F4HWN v4.x "
+        "(classic UV-K5/K6) or v5.x (V3) and refuses anything else (ADR 0188). Not auto-detected: "
         "stock firmware drops an unknown opcode silently, so probing would mean waiting out a "
         "timeout at every startup to learn something you already know.",
     ),

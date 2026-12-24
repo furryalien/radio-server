@@ -10,11 +10,14 @@ firmware:
 
 | | Backend | Firmware | Gets you |
 |---|---|---|---|
-| **A** | `baofeng` + `uvk5_tuner = "eeprom"` | **stock — nothing to flash** | tune, split, tone, mode, power. ~14 s per change |
+| **A** | `baofeng` + `uvk5_tuner = "eeprom"` | **F4HWN v4.x** (classic) or **v5.x** (V3) — no Dock firmware | tune, split, tone, mode, power. ~14 s per change |
 | **B** | `baofeng` + `uvk5_tuner = "hybrid"` | the **F6 fork** (V3 radios) | the same, but instant (~1 s), and channels survive a power-cycle |
 | **C** | `uvk5` | classic Dock, **or** the fork at F5+ | `scan`, a real RSSI busy line, PA read-back, register keying. **No power control** |
 
-**Try Path A first.** No flash, works on any UV-K5, and it is the whole of what most stations want.
+**Try Path A first** if your radio already runs F4HWN; it is the whole of what most stations want. It
+writes the radio's memory, and each firmware keeps channels in a different place, so the server checks
+the reported version first and **refuses any firmware it does not know**, including Quansheng's own
+([ADR 0188](adr/0188-the-tuner-knew-one-radio.md)).
 Its cost is speed: writing a channel into the radio's memory takes a soft reset, and the firmware
 mutes the transmitter for six seconds after any memory conversation.
 
