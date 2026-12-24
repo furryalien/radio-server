@@ -20,6 +20,7 @@ from typing import Protocol, runtime_checkable
 # in the lowest layer, `radio_server.audio`; it is re-exported here so the protocol and its
 # consumers keep importing it from `..backends`.
 from ..audio import AudioFormat, AudioFormatMismatch, AudioFrame  # noqa: F401  (re-exported)
+from ..frequencies import receive_only_name
 
 
 class Capability(StrEnum):
@@ -397,6 +398,20 @@ def relay_mute_reason(broadcast_fm: "BroadcastFm | None") -> str | None:
         f"(POST /broadcast-fm, or the SECOND RECEIVER card in the web UI), or press EXIT on the "
         f"radio; the relay resumes on its own."
     )
+
+
+def refuse_if_receive_only(tx_hz: int | None) -> None:
+    """Refuse a key-up on a listed receive-only channel, such as NOAA Weather Radio (ADR 0193).
+
+    Called by every backend that tunes, at its key-up, so it covers Talk, station IDs, services and
+    links alike. ``None`` means the frequency is not known, and does not refuse.
+    """
+    name = receive_only_name(tx_hz)
+    if name is not None:
+        raise RadioUnavailable(
+            f"{name} ({tx_hz / 1e6:.4f} MHz) is receive-only on this server, so nothing was "
+            f"transmitted. Tune to another channel to transmit."
+        )
 
 
 def refuse_if_deafened(broadcast_fm: "BroadcastFm | None") -> None:

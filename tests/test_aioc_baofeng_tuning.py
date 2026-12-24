@@ -776,11 +776,13 @@ def test_a_radio_that_is_not_there_at_startup_still_builds_the_backend(caplog):
     # every station would train operators to ignore the one beside it, which is the one that matters.
 
 
-def test_an_eeprom_tuner_is_never_asked_for_a_modulation_it_cannot_set():
+def test_an_eeprom_tuner_is_never_asked_for_a_modulation_it_cannot_set(monkeypatch):
     """The real `EepromTuner`, so `capabilities()` is the shipped `TUNING_CAPS` rather than a fake's
     guess. This is what makes the CAPABILITY gate different from a `hasattr` gate: `EepromTuner` has
     a `set_modulation`, and it exists only to raise `UnsupportedCapability` (guardrail 3), so a
     `hasattr` gate would put that exception straight through a constructor."""
+    # Its one start-up read, of the stored channel, has tests of its own (ADR 0193).
+    monkeypatch.setattr(EepromTuner, "stored_tx_hz", lambda self: None)
     fake = FakeSetVfoRadio()
     radio = _with_tuner(EepromTuner(fake))
 
@@ -958,10 +960,12 @@ def test_a_failed_broadcast_fm_clear_does_not_skip_the_demodulator_assert(caplog
     assert fake.demodulating == "FM"
 
 
-def test_an_eeprom_tuner_is_never_asked_to_clear_a_receiver_it_cannot_reach():
+def test_an_eeprom_tuner_is_never_asked_to_clear_a_receiver_it_cannot_reach(monkeypatch):
     """Gated on the CAPABILITY, never on `hasattr`: `EepromTuner` HAS a `clear_broadcast_fm`, and it
     exists only to raise (guardrail 3), so a `hasattr` gate would put that exception through a
     constructor. Stock firmware has no `0x0879` case at all."""
+    # Its one start-up read, of the stored channel, has tests of its own (ADR 0193).
+    monkeypatch.setattr(EepromTuner, "stored_tx_hz", lambda self: None)
     fake = FakeSetVfoRadio()
     radio = _with_tuner(EepromTuner(fake))
 

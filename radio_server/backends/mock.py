@@ -22,6 +22,7 @@ from .base import (
     RadioStatus,
     UnsupportedCapability,
     refuse_if_deafened,
+    refuse_if_receive_only,
 )
 from ..audio import CANONICAL_FORMAT
 from .uvk5 import radio_settings
@@ -130,6 +131,7 @@ class MockRadio:
         # AudioFormatMismatch has to keep taking its own named path rather than being absorbed into
         # a key refusal (`test_mumble_malformed_frame_still_takes_the_named_path`).
         refuse_if_deafened(self._broadcast_fm)
+        refuse_if_receive_only(self._tx_frequency or self._frequency)
         self._transmitting = True
         try:
             self.tx_log.append(audio)
@@ -154,6 +156,7 @@ class MockRadio:
         # so the unkey path stays unconditional the way ADR 0093 requires.
         if on:
             refuse_if_deafened(self._broadcast_fm)
+            refuse_if_receive_only(self._tx_frequency or self._frequency)
         self._transmitting = on
 
     def close(self) -> None:

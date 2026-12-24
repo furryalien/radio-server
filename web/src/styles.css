@@ -1825,3 +1825,10 @@ button.restart-btn.confirm:hover:not(:disabled) {
   min-width: 2em;
   font-family: var(--font-mono);
 }
+
+/* One-tap well-known frequencies (ADR 0193) */
+.quick-group h3 {
+  margin: 10px 0 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}

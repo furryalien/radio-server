@@ -107,6 +107,9 @@ export function makeClient(token) {
     presetList: () => request("GET", "/settings/presets"),
     savePresetList: (presets) => request("PUT", "/settings/presets", { presets }),
     applyPreset: (name) => request("POST", "/presets/apply", { name }),
+    // Well-known frequencies the active radio can reach, and one tap onto one (ADR 0193).
+    frequencies: () => request("GET", "/frequencies"),
+    applyFrequency: (name) => request("POST", "/frequencies/apply", { name }),
     // Store tuned channels on the radio, or tune instantly and let it forget (ADR 0145). Only a
     // UV-K5 on the hybrid tuner has the choice; everything else 501s as Unsupported, which is why
     // the control renders off `status.tune_persist != null` rather than being tried and caught.

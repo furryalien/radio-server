@@ -41,6 +41,7 @@ from ..base import (
     RadioStatus,
     SHARED_CAPS,
     UnsupportedCapability,
+    refuse_if_receive_only,
 )
 from ..soundcard import (
     DEFAULT_BLOCKSIZE,
@@ -768,6 +769,7 @@ class Uvk5Radio:
             # RF gate (fail loud, never dead air): refuse before opening the sound card or writing a
             # single register, so a receive-only node never even touches the TX path.
             raise Uvk5KeyingError("transmit is disabled on this backend (tx_allowed is false)")
+        refuse_if_receive_only(self._tx_frequency or self._frequency)
         if self._frequency is None:
             # Reachable since ADR 0174, and it took a change one layer up to get here: this guard
             # asks "do I know where the radio is", and the seed used to answer with whatever the

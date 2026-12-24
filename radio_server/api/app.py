@@ -159,6 +159,7 @@ from ..config import (
     resolve_settings,
     save_settings,
 )
+from ..frequencies import COMMON_FREQUENCIES, tunable
 from ..presets import Preset, apply_preset, resolve_presets, split_preset_fields
 from ..shutdown import timed
 from .auth import (
@@ -1973,20 +1974,8 @@ def create_app(
             )
         return {"presets": out}
 
-    @api.post("/presets/apply")
-    async def apply_preset_route(body: PresetApplyBody) -> dict:
-        # Apply a preset by name. Case-insensitive lookup (matching the load-time dup rule; forgiving
-        # like /link). Gated on SET_FREQUENCY so an audio-only backend gets the same 501 as
-        # /frequency (guardrail 3). Refuses mid-TX (409 — the arbiter's refuse-don't-key posture, ADR
-        # 0017) and stops a running scan first (ADR 0028; the scan owns tuning). tone/mode are applied
-        # only where the backend advertises them; anything skipped is reported, never silent.
-        wanted = body.name.casefold()
-        preset = next((p for p in app.state.presets if p.name.casefold() == wanted), None)
-        if preset is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"unknown preset {body.name!r}",
-            )
+    async def _tune_to(preset: Preset) -> dict:
+        # The one way a named channel is applied, saved (ADR 0115) or well-known (ADR 0193).
         _require_cat(Capability.SET_FREQUENCY)
         if arbiter.transmitting:
             raise HTTPException(
@@ -2015,6 +2004,47 @@ def create_app(
             ) from exc
         hub.publish(status_event(radio))
         return {"applied": applied, "skipped": skipped, "status": asdict(radio.status())}
+
+    @api.post("/presets/apply")
+    async def apply_preset_route(body: PresetApplyBody) -> dict:
+        # Apply a preset by name. Case-insensitive lookup (matching the load-time dup rule; forgiving
+        # like /link). Gated on SET_FREQUENCY so an audio-only backend gets the same 501 as
+        # /frequency (guardrail 3). Refuses mid-TX (409 — the arbiter's refuse-don't-key posture, ADR
+        # 0017) and stops a running scan first (ADR 0028; the scan owns tuning). tone/mode are applied
+        # only where the backend advertises them; anything skipped is reported, never silent.
+        wanted = body.name.casefold()
+        preset = next((p for p in app.state.presets if p.name.casefold() == wanted), None)
+        if preset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"unknown preset {body.name!r}",
+            )
+        return await _tune_to(preset)
+
+    # --- well-known frequencies (ADR 0193) -----------------------------------------------
+
+    @api.get("/frequencies")
+    def list_frequencies() -> dict:
+        # Those the ACTIVE radio can reach; one that does not state its limits is offered all of them.
+        # Read off `radio` per call, so it follows a backend switch.
+        return {
+            "frequencies": [
+                asdict(c) for c in tunable(getattr(radio, "tuning_range_hz", None))
+            ]
+        }
+
+    @api.post("/frequencies/apply")
+    async def apply_frequency(body: PresetApplyBody) -> dict:
+        wanted = body.name.casefold()
+        channel = next((c for c in COMMON_FREQUENCIES if c.name.casefold() == wanted), None)
+        if channel is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"unknown frequency {body.name!r}",
+            )
+        return await _tune_to(
+            Preset(name=channel.name, frequency=channel.frequency, mode=channel.mode)
+        )
 
     @api.post("/power")
     def set_power(body: PowerBody) -> dict:

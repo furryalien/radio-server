@@ -665,6 +665,8 @@ tuning routes above.
 | `POST` | `/presets/apply` | `{"name": "<str>"}` | `set_frequency` |
 | `GET` | `/settings/presets` | — | — (always 200) |
 | `PUT` | `/settings/presets` | `{"presets": [...]}` | — |
+| `GET` | `/frequencies` | — | — (always 200) |
+| `POST` | `/frequencies/apply` | `{"name": "<str>"}` | `set_frequency` |
 
 **`GET /presets`** — lists the configured presets and, per entry, which fields the **current** backend
 can honour. Always **`200`** (an empty list when none are configured); no state change.
@@ -738,6 +740,12 @@ replaces the **whole** list, so send back every entry you want to keep. A bad en
 naming it, and nothing is written. Unlike the other settings, a saved list is live at once
 (`"apply": "live"`); no restart is needed. Fields are those of `[[presets]]`; `null` means unset.
 `notes` is free text of up to 200 characters, shown to the operator and never sent to a radio.
+
+**`GET /frequencies`** and **`POST /frequencies/apply`** (ADR 0193) — well-known frequencies such as
+NOAA Weather Radio, limited to those the active radio can reach, and a one-step tune to one by `name`
+(case-insensitive). Each entry has `name`, `group`, `frequency` (Hz), `mode`, `receive_only` and `notes`.
+The reply and errors are those of `POST /presets/apply`. On a `receive_only` channel, however the radio
+was tuned there, anything that would transmit is refused: a **`503`** over HTTP, naming the channel.
 
 **`POST /mode`** — body `{"mode": "FM" | "NFM"}`, case-insensitive. Sets the channel **bandwidth**,
 wide (`FM`) or narrow (`NFM`), returns the full `RadioStatus` and pushes a `status` event. The value

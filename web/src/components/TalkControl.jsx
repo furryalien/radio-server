@@ -70,6 +70,7 @@ export default function TalkControl({
   dstarMode = false,
   state = null,
   hasCap = () => true,
+  receiveOnly = null, // the receive-only channel this radio is on, if any (ADR 0193)
 }) {
   // ADR 0050/0088: while a Mumble link or a D-STAR reflector is the browser's target, Talk streams
   // the mic to that channel instead of keying the radio — same hook, different endpoint (no RF keyed).
@@ -115,7 +116,8 @@ export default function TalkControl({
   // escapes the `source === "rf" && !talking` guard: Talk-on-Mumble would go dead over a radio
   // nobody is using, and a refusal arriving mid-over would strip the release handlers and strand
   // the key — the exact half-state the pointer-capture comment below exists to prevent.
-  const lockedOut = source === "rf" && !talking && (deafened || txRefused || txReadyIn > 0);
+  const lockedOut =
+    source === "rf" && !talking && (deafened || txRefused || receiveOnly != null || txReadyIn > 0);
 
   useEffect(() => {
     onTalkingChange?.(talking);
@@ -200,7 +202,9 @@ export default function TalkControl({
       ? state?.modulation
         ? `Transmit disabled — radio is on ${state.modulation}`
         : "Transmit disabled — radio is not on FM"
-      : `Radio ready in ${Math.ceil(txReadyIn)}s…`;
+      : receiveOnly
+        ? `Receive only — ${receiveOnly.name}`
+        : `Radio ready in ${Math.ceil(txReadyIn)}s…`;
 
   const holdLabel = talking
     ? "On air — release to stop"
@@ -319,7 +323,9 @@ export default function TalkControl({
             ? "The radio's second receiver is tuned to a broadcast station and holds the speaker, so this radio hears nothing on this channel — a transmission would go out blind, station ID included. Turn it off in the Second receiver card below, or press EXIT on the radio; the server also re-reads and clears the receiver before every key-up, so the next press picks it up on its own. This button reflects the last key-up rather than this instant, but on this firmware the radio refuses to transmit while it cannot hear itself."
             : txRefused
               ? "This radio's firmware disables its own transmit path in anything but FM, so a key-up would be silence — no over, no station ID, no voice services. Set Demodulation to FM in the Tune card."
-              : "Channel stored — the radio mutes its transmitter briefly after that."}
+              : receiveOnly
+                ? "The server does not transmit on this channel. Tune to another one to talk."
+                : "Channel stored — the radio mutes its transmitter briefly after that."}
         </div>
       )}
 
@@ -328,7 +334,7 @@ export default function TalkControl({
           clear it silently — before this, the ONLY signal was a Status row that disappeared, which
           is not something an operator holding the button can notice. Saying SIMPLEX out loud is the
           load-bearing half: it is what a repeater preset looks like once its TX leg is gone. */}
-      {source === "rf" && hasCap("set_split") && state?.frequency != null && (
+      {source === "rf" && !receiveOnly && hasCap("set_split") && state?.frequency != null && (
         <div className={`talk-target${splitArmed ? " split" : ""}`}>
           {scanning
             ? // A scan retunes on every hop and emits only `scan` frames, so `state.frequency` is
@@ -346,7 +352,7 @@ export default function TalkControl({
           {error}
         </div>
       )}
-      {status === "idle" && (
+      {status === "idle" && !(source === "rf" && receiveOnly) && (
         <div className="muted">
           {source === "dstar"
             ? mode === "hold"

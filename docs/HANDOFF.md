@@ -1,6 +1,14 @@
 # Handoff
 
-## A playback squelch (2026-12-24, latest)
+## Common frequencies and receive-only channels (2026-12-24, latest)
+
+ADR 0193, branch `adr-0187-hardening-review`. One-tap buttons for NOAA weather and other well-known
+frequencies. All but the amateur calling frequencies are receive-only: every tuning backend refuses to
+key up there (`refuse_if_receive_only`). The memory tuner reads the radio's stored channel at start, so
+the guard survives a restart. The operator tried it on a UV-K5 and reports it works; the refusal to key
+up itself has been tested on simulated radios only.
+
+## A playback squelch (2026-12-24)
 
 ADR 0192, branch `adr-0187-hardening-review`. The Monitor card has a **Playback squelch** slider, so the
 radio's own squelch can stay open. It tells static from speech by spectrum shape, in the browser only.

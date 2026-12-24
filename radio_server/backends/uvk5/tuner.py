@@ -43,6 +43,7 @@ Neither keys the radio, and none may run while it is transmitting — the caller
 from __future__ import annotations
 
 import logging
+import struct
 import time
 from typing import Protocol, runtime_checkable
 
@@ -57,6 +58,7 @@ from . import frames as f
 from .transport import Uvk5Closed, Uvk5Timeout
 from . import radio_settings
 from .vfo import (
+    BAND_EDGES_HZ,
     CLASSIC_LAYOUT,
     FIRMWARE_POWER,
     HZ_PER_UNIT,
@@ -1171,6 +1173,32 @@ class EepromTuner:
         """
         return
 
+
+    def stored_tx_hz(self) -> int | None:
+        """The transmit frequency the radio starts on, if both VFOs share it as a tune leaves them.
+
+        ``None`` when they differ or are on saved memories: somebody chose that on the radio, and this
+        cannot tell which VFO transmits. Mutes the transmitter for six seconds, like any read.
+        """
+        try:
+            self._session_ok = False
+            self._hello()
+            layout = self._layout
+            indices = self._read(layout.index_base, layout.index_len)
+            screen = struct.unpack(layout.index_format, indices)
+            found = set()
+            for vfo_index, channel in enumerate((screen[0], screen[3])):
+                band = channel - layout.freq_channel_first
+                if not 0 <= band < len(BAND_EDGES_HZ):
+                    return None
+                record = self._read(layout.vfo_addr(band, vfo_index), VFO_RECORD_LEN)
+                try:
+                    found.add(VfoImage.unpack_eeprom(record).tx_hz)
+                except (ValueError, IndexError):  # erased, or not a channel this server could write
+                    return None
+            return found.pop() if len(found) == 1 else None
+        finally:
+            self.tx_ready_at = time.monotonic() + SERIAL_TX_LOCKOUT_S
 
     # -- the radio's own settings (ADR 0189) ----------------------------------------------
 

@@ -52,6 +52,7 @@ const client = {
   dstarStatus: vi.fn().mockResolvedValue({}),
   dvapStatus: vi.fn().mockResolvedValue({}),
   presets: vi.fn().mockResolvedValue({ presets: [] }),
+  frequencies: vi.fn().mockResolvedValue({ frequencies: [] }),
   applyPreset: vi.fn().mockResolvedValue({ applied: [], skipped: [] }),
 };
 

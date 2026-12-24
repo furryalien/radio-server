@@ -215,6 +215,7 @@ maintained by hand — add a row when you add an ADR.
 | [0190](0190-repeaters-edited-in-the-browser.md) | **Repeaters, edited in the browser.** `GET`/`PUT /settings/presets` read and replace the whole `[[presets]]` list, checked before any write and live without a restart. The editor takes MHz, a shift direction and an offset; storage stays an absolute transmit frequency. Presets gain free-text `notes`. | Accepted |
 | [0191](0191-an-audio-waterfall.md) | **An audio waterfall on the Control page.** Draws the spectrum of the received audio (0-4 kHz, last 8 s) in the browser, from the stream the Monitor is already playing. It is not a view of the band: the AIOC cable carries only the radio's speaker audio. | Accepted |
 | [0192](0192-a-playback-squelch.md) | **A playback squelch in the browser.** Lets the radio's own squelch stay open: the Monitor silences static and plays signals, telling them apart by the shape of the spectrum rather than loudness. It is per listener and off by default; the server's own handling of received audio is unchanged. | Accepted |
+| [0193](0193-common-frequencies.md) | **One-tap common frequencies, and receive-only channels.** Buttons for NOAA Weather Radio, amateur calling frequencies and other well-known channels within the radio's range. All but the calling frequencies are receive-only, enforced at key-up in every backend that tunes, including after a server restart. | Accepted |
 [ADR 0123]: 0123-uvk5-v3-rx-firststart-loop-harness.md
 
 ## The live linking arc

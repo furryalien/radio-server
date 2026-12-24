@@ -118,6 +118,13 @@ A couple of things worth knowing:
   block in `radio.toml` — see [Changing the settings](configuration.md). If a radio you expect isn't
   listed, its block is missing.
 
+### Common frequencies
+
+On a radio that can tune, the **Common frequencies** card has a button for each NOAA Weather Radio channel
+and for other well-known frequencies your radio can reach. Weather channels differ by area, so try each
+until you hear one. Channels marked **RX** are receive only: the server will not transmit there, whether
+from Talk, a station ID or a link.
+
 ### Channels (presets)
 
 If your radio can tune (a KV4P HT, a UV-K5 — on Dock firmware as its own backend, or over an AIOC with

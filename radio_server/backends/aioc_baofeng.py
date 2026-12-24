@@ -53,6 +53,7 @@ from .base import (
     UnsupportedCapability,
     WireStats,
     refuse_if_deafened,
+    refuse_if_receive_only,
 )
 from .uvk5 import radio_settings
 from .uvk5.tuner import SERIAL_TX_LOCKOUT_S, TuneBusy, TuneError, Uvk5Tuner
@@ -355,6 +356,9 @@ class AiocBaofeng:
         self._tuner = tuner
         self._tuned: VfoImage | None = None
         self._pending: VfoImage | None = None
+        #: The transmit frequency a memory tuner's radio was already on, read once (ADR 0193).
+        self._stored_tx_hz: int | None = None
+        self._stored_reads_left = 2  # at construction, and once more if the radio was off then
         self._batch_depth = 0
 
         self._capture = None  # opened lazily on first receive()
@@ -427,6 +431,30 @@ class AiocBaofeng:
         # station the ADR 0155 demodulator assert as collateral.
         self._assert_boot_broadcast_fm()
         self._assert_boot_modulation()
+        self._read_stored_channel()
+
+    def _read_stored_channel(self) -> None:
+        """Learn what channel the radio was left on, for the receive-only check (ADR 0193).
+
+        A memory tuner's channel outlives this process, so after a restart the radio can be sitting on
+        a weather channel that ``_tuned`` knows nothing about. Best-effort: a radio that is switched
+        off must not stop the server starting.
+        """
+        read = getattr(self._tuner, "stored_tx_hz", None)
+        if read is None or self._stored_reads_left == 0:
+            return
+        self._stored_reads_left -= 1
+        try:
+            self._stored_tx_hz = read()
+            self._stored_reads_left = 0
+        except (TuneError, OSError) as exc:
+            logger.warning("aioc: could not read which channel the radio is on: %s", exc)
+
+    def _transmit_frequency(self) -> int | None:
+        if self._tuned is not None:
+            return self._tuned.tx_hz
+        self._read_stored_channel()
+        return self._stored_tx_hz
 
     def _assert_boot_broadcast_fm(self) -> None:
         """Switch the radio's second receiver off once, at construction (ADR 0157).
@@ -1161,6 +1189,7 @@ class AiocBaofeng:
             self._settings_lock.release()
 
     def _key_on_exclusive(self) -> None:
+        refuse_if_receive_only(self._transmit_frequency())
         self._reserve_the_wire()
         try:
             # The frames below still block for the wire without a bound of their own, and that was

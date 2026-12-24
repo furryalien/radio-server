@@ -42,7 +42,14 @@ import time
 from enum import StrEnum
 
 from ...audio import CANONICAL_FORMAT, AudioFormatMismatch, AudioFrame
-from ..base import SHARED_CAPS, Capability, RadioStatus, TransportHealth, UnsupportedCapability
+from ..base import (
+    SHARED_CAPS,
+    Capability,
+    RadioStatus,
+    TransportHealth,
+    UnsupportedCapability,
+    refuse_if_receive_only,
+)
 from .audio import FRAME_BYTES, RxAudioDecoder, TxAudioEncoder
 from .frames import DeviceStateFlag, HostDesiredState, HostStateFlag, RfModuleType
 from .pacer import _TxPacer
@@ -451,6 +458,7 @@ class Kv4pHt:
 
     def _key_on(self) -> None:
         """Assert PTT, reconcile, and confirm the device actually keyed (else raise, fail-safe)."""
+        refuse_if_receive_only(round(self._desired.freq_tx * 1e6))
         self._tx = TxAudioEncoder(tx_gain=self._tx_gain)  # fresh per keying (flush drains the remainder)
         self._transport.reset_tx_stats()  # per-keying TX telemetry starts clean (ADR 0069)
         self._desired = dataclasses.replace(
@@ -539,6 +547,11 @@ class Kv4pHt:
             if self._keyed:
                 self._key_off_streaming()
                 self._keyed = False
+
+    @property
+    def tuning_range_hz(self) -> tuple[int, int]:
+        """The lowest and highest frequency this module accepts."""
+        return self._freq_min_hz, self._freq_max_hz
 
     def receive(self) -> AudioFrame:
         """Return one decoded 48k frame, blocking ~one frame; a silence frame on an idle timeout.

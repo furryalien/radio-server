@@ -21,6 +21,7 @@ import TalkControl from "./TalkControl.jsx";
 import Waterfall from "./Waterfall.jsx";
 import TuneControls from "./TuneControls.jsx";
 import ScanControl from "./ScanControl.jsx";
+import QuickTune, { receiveOnlyChannel } from "./QuickTune.jsx";
 import PresetControl from "./PresetControl.jsx";
 import BroadcastFmPanel from "./BroadcastFmPanel.jsx";
 import TransportBanner from "./TransportBanner.jsx";
@@ -112,6 +113,25 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
     hasCap("set_mode") ||
     hasCap("set_modulation");
   const showDial = hasCap("set_frequency");
+
+  // Well-known frequencies (ADR 0193). Held here because Talk needs them too, to say why it is off.
+  // Read again when the backend changes: the list is what THAT radio can reach.
+  const [frequencies, setFrequencies] = useState([]);
+  useEffect(() => {
+    if (!showDial) return undefined;
+    let live = true;
+    client
+      .frequencies()
+      .then((body) => {
+        if (live && Array.isArray(body?.frequencies)) setFrequencies(body.frequencies);
+      })
+      .catch(() => {
+        /* non-fatal: no card; the server still refuses to transmit on these */
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, showDial, state.backend]);
 
   // ADR 0050: with a Mumble link active, the browser is a Mumble client — Monitor/Transmit target
   // the channel instead of RF. `state.link.active` is pushed by the `link` WS event on every
@@ -256,6 +276,7 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
                 dstarMode={dstarMode}
                 state={state}
                 hasCap={hasCap}
+                receiveOnly={receiveOnlyChannel(frequencies, state)}
               />
             </div>
             <Waterfall analyser={analyser} />
@@ -293,6 +314,9 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
                   /frequency). PresetControl self-hides further when no [[presets]] are configured. */}
               {hasCap("set_frequency") && (
                 <PresetControl client={client} state={state} hasCap={hasCap} {...actionHooks} />
+              )}
+              {showDial && (
+                <QuickTune client={client} frequencies={frequencies} state={state} {...actionHooks} />
               )}
               {/* The radio's SECOND receiver — broadcast FM, a physically different chip (ADR 0164).
                   Mounted whenever the radio has proved it can do either direction; the card itself
