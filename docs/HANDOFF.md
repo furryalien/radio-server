@@ -1,6 +1,17 @@
 # Handoff
 
-## A Beacons section in Common frequencies (2026-12-26, latest)
+## GMRS receive channels (2026-12-26, latest)
+
+ADR 0193 (amended), branch `adr-0187-hardening-review`. The 22 shared FRS/GMRS channels and eight repeater
+inputs, receive-only. They replace `FRS 1` and `GMRS 20` under Other services. Not yet tried on a radio.
+
+## Transmit beacon frequencies (2026-12-26)
+
+ADR 0193 (amended), branch `adr-0187-hardening-review`. Ten narrow FM channels in the segments where US
+rules allow an unattended beacon, on 2 m, 1.25 m and 70 cm. 6 m is left out because MCW is not allowed
+there. Not yet tried on a radio.
+
+## A Beacons section in Common frequencies (2026-12-26)
 
 ADR 0193 (amended), branch `adr-0187-hardening-review`. Five 406 MHz search-and-rescue channels and
 fourteen federal ones, all receive-only. Nothing may key up anywhere in 406.0-406.1 MHz. The operator tried

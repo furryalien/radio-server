@@ -125,6 +125,14 @@ and for other well-known frequencies your radio can reach. Weather channels diff
 until you hear one. Channels marked **RX** are receive only: the server will not transmit there, whether
 from Talk, a station ID or a link.
 
+The **GMRS and FRS** section has the 22 shared channels and the eight repeater inputs, all receive only. To
+follow a repeater, listen on its output (15 to 22). An input only carries stations close to you.
+
+The **Transmit beacons (US)** section holds amateur frequencies where FCC rule 97.203 lets a beacon run
+unattended, on 2 m, 1.25 m and 70 cm. Listen first, pick one that is quiet, then start the beacon from the
+**Morse message** card. Your licence must cover the band. The 6 m beacon segment is not offered: the server
+sends Morse as a tone on FM, which is not allowed there. Many UV-K5s cannot transmit properly on 1.25 m.
+
 The **Beacons** section holds the 406 MHz search-and-rescue channels and some federal channels, all receive
 only. Rescue beacons send a half-second data burst about every 50 seconds, and only in an emergency or a
 test, so expect silence. The server refuses to transmit anywhere from 406.0 to 406.1 MHz, because
@@ -142,8 +150,8 @@ away. The beacon carries on with the page closed, until you press **Stop** or th
 - A repeat is skipped, and the card says why, if the radio has moved to another channel or is scanning.
 - It waits up to ten minutes for a quiet channel, then skips. If your radio's own squelch is open the
   channel never sounds quiet to the server, so untick **Wait for a quiet channel**.
-- Many countries limit where a beacon may transmit unattended. In the US, see FCC rule 97.203. Do not
-  leave one running on a repeater.
+- Many countries limit where a beacon may transmit unattended. In the US, use a **Transmit beacons
+  (US)** channel from the Common frequencies card. Do not leave one running on a repeater.
 
 ### Channels (presets)
 

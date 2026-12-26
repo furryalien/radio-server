@@ -109,7 +109,8 @@ export default function MorseCard({ client, morse, conn, transmitting, receiveOn
           <p className="muted">
             Turn the wait off if your radio&apos;s own squelch is open, or every repeat will be skipped. The
             beacon runs until you stop it, even with this page closed, and ends if the server restarts. Many
-            countries limit where an unattended beacon may transmit; in the US see FCC rule 97.203.
+            countries limit where an unattended beacon may transmit; in the US, use a channel
+            from Transmit beacons (US) under Common frequencies.
           </p>
         </>
       )}

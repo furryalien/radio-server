@@ -31,8 +31,8 @@ def test_the_list_is_sound():
 
 
 def test_only_what_the_radio_can_reach_is_offered():
-    assert {c.name for c in tunable((400_000_000, 480_000_000)) if c.group != "Beacons"} == {
-        "70 cm calling", "FRS 1", "GMRS 20"}
+    assert [c.name for c in tunable((400_000_000, 480_000_000))
+            if "eacons" not in c.group and "GMRS" not in c.group] == ["70 cm calling"]
     assert "SAR B" not in {c.name for c in tunable((134_000_000, 174_000_000))}
     assert tunable(None) == COMMON_FREQUENCIES
 
@@ -40,6 +40,27 @@ def test_only_what_the_radio_can_reach_is_offered():
 def test_near_a_receive_only_channel_counts_as_on_it():
     assert receive_only_name(WX1 + 3) == receive_only_name(WX1 - 4_999) == "WX1"
     assert receive_only_name(146_520_000) is None and receive_only_name(None) is None
+
+
+def test_the_gmrs_chart():
+    gmrs = {c.name: c for c in COMMON_FREQUENCIES if "GMRS" in c.group}
+    assert len(gmrs) == 30 and all(c.receive_only for c in gmrs.values())
+    chart = {"GMRS 1": 462.5625, "GMRS 7": 462.7125, "GMRS 8": 467.5625, "GMRS 14": 467.7125,
+             "GMRS 15": 462.55, "GMRS 20": 462.675, "GMRS 22": 462.725,
+             "GMRS 15 input": 467.55, "GMRS 22 input": 467.725}
+    for name, mhz in chart.items():
+        assert gmrs[name].frequency == round(mhz * 1e6), name
+        assert receive_only_name(gmrs[name].frequency) == name
+
+
+def test_transmit_beacons_fit_inside_the_unattended_beacon_segments():
+    segments = [(144_275_000, 144_300_000), (222_050_000, 222_060_000), (432_300_000, 432_400_000)]
+    half = 3_100  # narrow FM: 2.5 kHz deviation and a 600 Hz tone
+    beacons = [c for c in COMMON_FREQUENCIES if c.group.startswith("Transmit beacons")]
+    assert len(beacons) == 10
+    for c in beacons:
+        assert c.mode == "NFM" and not c.receive_only and receive_only_name(c.frequency) is None
+        assert any(lo <= c.frequency - half and c.frequency + half <= hi for lo, hi in segments), c.name
 
 
 def test_the_distress_beacon_band_is_never_transmitted_on():
