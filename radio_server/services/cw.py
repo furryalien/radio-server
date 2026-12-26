@@ -40,6 +40,14 @@ MORSE: dict[str, str] = {
     "/": "-..-.",
 }
 
+#: What a message may use beyond a callsign (ADR 0194). Apart from `MORSE`, so a mistyped callsign
+#: containing one of these still fails loud.
+MESSAGE_MORSE: dict[str, str] = {
+    **MORSE,
+    ".": ".-.-.-", ",": "--..--", "?": "..--..", "=": "-...-", "+": ".-.-.", "-": "-....-",
+    "@": ".--.-.", ":": "---...",
+}
+
 #: PARIS element-timing multiples, in dot-units. Standard CW: dit=1, dah=3, the gap between
 #: elements of one character=1, between characters=3, between words=7.
 DIT_UNITS = 1
@@ -74,13 +82,13 @@ def unit_ms(wpm: float) -> float:
     return 1200.0 / wpm
 
 
-def _morse_for(char: str, callsign: str) -> str:
+def _morse_for(char: str, callsign: str, table: dict[str, str] = MORSE) -> str:
     """Return the dit/dah string for a single character, failing loud on the unknown.
 
     `callsign` is passed only to make the error message point at the real input.
     """
     try:
-        return MORSE[char]
+        return table[char]
     except KeyError as exc:
         raise ValueError(
             f"no Morse encoding for {char!r} in callsign {callsign!r}; "
@@ -88,7 +96,9 @@ def _morse_for(char: str, callsign: str) -> str:
         ) from exc
 
 
-def cw_timeline(text: str, wpm: float) -> list[tuple[bool, float]]:
+def cw_timeline(
+    text: str, wpm: float, table: dict[str, str] = MORSE
+) -> list[tuple[bool, float]]:
     """Decompose `text` into an on/off keying envelope for a given speed.
 
     Returns a list of ``(on, duration_ms)`` segments — ``on=True`` is a keyed tone (dit or
@@ -110,7 +120,7 @@ def cw_timeline(text: str, wpm: float) -> list[tuple[bool, float]]:
         for char_index, char in enumerate(word):
             if char_index > 0:
                 segments.append((False, INTER_CHAR_GAP_UNITS * unit))
-            code = _morse_for(char, text)
+            code = _morse_for(char, text, table)
             for element_index, element in enumerate(code):
                 if element_index > 0:
                     segments.append((False, INTRA_CHAR_GAP_UNITS * unit))
@@ -146,7 +156,9 @@ class CwId:
         wpm: float = DEFAULT_CW_WPM,
         tone_hz: float = DEFAULT_CW_TONE_HZ,
         amplitude: float = DEFAULT_CW_AMPLITUDE,
+        table: dict[str, str] = MORSE,
     ) -> None:
+        self._table = table
         self._wpm = wpm
         self._tone_hz = tone_hz
         self._amplitude = amplitude
@@ -162,7 +174,7 @@ class CwId:
         to canonical, so `StationId`'s one-argument call is unaffected.
         """
         frame = AudioFrame(b"", format)
-        for on, duration_ms in cw_timeline(callsign, self._wpm):
+        for on, duration_ms in cw_timeline(callsign, self._wpm, self._table):
             if on:
                 segment = synth_tone(
                     self._tone_hz, duration_ms, format, amplitude=self._amplitude

@@ -1,6 +1,13 @@
 # Handoff
 
-## Common frequencies and receive-only channels (2026-12-24, latest)
+## A Morse message and beacon (2026-12-26, latest)
+
+ADR 0194, branch `adr-0187-hardening-review`. A **Morse message** card sends the call sign and OK, or any
+text, and can repeat it every 0.25 to 24 hours. Policy is in `radio_server/beacon.py`; it keys through
+`TxSession` like a talker. A beacon is not saved and ends with the server. The operator tried it on a
+UV-K5 and reports it works.
+
+## Common frequencies and receive-only channels (2026-12-24)
 
 ADR 0193, branch `adr-0187-hardening-review`. One-tap buttons for NOAA weather and other well-known
 frequencies. All but the amateur calling frequencies are receive-only: every tuning backend refuses to

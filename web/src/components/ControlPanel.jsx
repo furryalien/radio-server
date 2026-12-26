@@ -21,6 +21,7 @@ import TalkControl from "./TalkControl.jsx";
 import Waterfall from "./Waterfall.jsx";
 import TuneControls from "./TuneControls.jsx";
 import ScanControl from "./ScanControl.jsx";
+import MorseCard from "./MorseCard.jsx";
 import QuickTune, { receiveOnlyChannel } from "./QuickTune.jsx";
 import PresetControl from "./PresetControl.jsx";
 import BroadcastFmPanel from "./BroadcastFmPanel.jsx";
@@ -318,6 +319,14 @@ export default function ControlPanel({ client, caps, onAuthError, onReauth, onLo
               {showDial && (
                 <QuickTune client={client} frequencies={frequencies} state={state} {...actionHooks} />
               )}
+              <MorseCard
+                client={client}
+                morse={state.morse}
+                conn={conn}
+                transmitting={state.transmitting}
+                receiveOnly={receiveOnlyChannel(frequencies, state)}
+                onAuthError={onAuthError}
+              />
               {/* The radio's SECOND receiver — broadcast FM, a physically different chip (ADR 0164).
                   Mounted whenever the radio has proved it can do either direction; the card itself
                   greys the way IN on an image that can only clear, and hides entirely if a future

@@ -1832,3 +1832,23 @@ button.restart-btn.confirm:hover:not(:disabled) {
   font-size: 0.8rem;
   color: var(--muted);
 }
+
+/* Morse message and beacon (ADR 0194) */
+.morse-field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.morse-field input {
+  width: 100%;
+  font-family: var(--font-mono);
+}
+.morse-field input[type="number"] {
+  width: 120px;
+}
+.morse-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}

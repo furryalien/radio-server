@@ -110,6 +110,10 @@ export function makeClient(token) {
     // Well-known frequencies the active radio can reach, and one tap onto one (ADR 0193).
     frequencies: () => request("GET", "/frequencies"),
     applyFrequency: (name) => request("POST", "/frequencies/apply", { name }),
+    // A Morse message, sent once or repeated as a beacon (ADR 0194). Sending answers once it is sent.
+    morse: () => request("GET", "/morse"),
+    sendMorse: (body) => request("POST", "/morse", body),
+    stopMorse: () => request("POST", "/morse/stop"),
     // Store tuned channels on the radio, or tune instantly and let it forget (ADR 0145). Only a
     // UV-K5 on the hybrid tuner has the choice; everything else 501s as Unsupported, which is why
     // the control renders off `status.tune_persist != null` rather than being tried and caught.

@@ -53,6 +53,7 @@ const client = {
   dvapStatus: vi.fn().mockResolvedValue({}),
   presets: vi.fn().mockResolvedValue({ presets: [] }),
   frequencies: vi.fn().mockResolvedValue({ frequencies: [] }),
+  morse: vi.fn().mockResolvedValue({ default_text: null }),
   applyPreset: vi.fn().mockResolvedValue({ applied: [], skipped: [] }),
 };
 

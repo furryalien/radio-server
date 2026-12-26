@@ -125,6 +125,21 @@ and for other well-known frequencies your radio can reach. Weather channels diff
 until you hear one. Channels marked **RX** are receive only: the server will not transmit there, whether
 from Talk, a station ID or a link.
 
+### Morse message and beacon
+
+The **Morse message** card sends a message in Morse on the channel the radio is on. It starts as your call
+sign and `OK`; type another if you like. If your call sign is not in it, the server adds `DE` and the call
+sign at the end. **Stop** cuts a message off at once.
+
+Tick **Repeat as a beacon** and choose the hours between messages (0.25 to 24). The first goes out straight
+away. The beacon carries on with the page closed, until you press **Stop** or the server restarts.
+
+- A repeat is skipped, and the card says why, if the radio has moved to another channel or is scanning.
+- It waits up to ten minutes for a quiet channel, then skips. If your radio's own squelch is open the
+  channel never sounds quiet to the server, so untick **Wait for a quiet channel**.
+- Many countries limit where a beacon may transmit unattended. In the US, see FCC rule 97.203. Do not
+  leave one running on a repeater.
+
 ### Channels (presets)
 
 If your radio can tune (a KV4P HT, a UV-K5 — on Dock firmware as its own backend, or over an AIOC with

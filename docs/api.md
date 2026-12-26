@@ -152,7 +152,7 @@ configured. **It exists because the two fields above that look like they answer 
 not:** `transmitting` is PTT state and `busy` is squelch state, and both read `false` while a slot is
 stranded — so before this block a leaked slot and an idle station were the same reading.
 
-`holder` is which claimant holds it (`browser`, `mumble-relay`, `dstar-relay` — the RF slot is shared
+`holder` is which claimant holds it (`browser`, `morse`, `mumble-relay`, `dstar-relay` — the RF slot is shared
 by all three). `held_s` is the age of the claim, measured on a **monotonic** clock; `since` is the
 wall-clock time derived from it, so an NTP step or a suspend moves the displayed time of day and
 never the age. Both are `null` when free, so a stale timestamp never sits beside `held: false`
@@ -667,6 +667,9 @@ tuning routes above.
 | `PUT` | `/settings/presets` | `{"presets": [...]}` | — |
 | `GET` | `/frequencies` | — | — (always 200) |
 | `POST` | `/frequencies/apply` | `{"name": "<str>"}` | `set_frequency` |
+| `GET` | `/morse` | — | — (always 200) |
+| `POST` | `/morse` | `{"text": "<str>", "every_hours": 1, "wait_for_clear": true}` | — |
+| `POST` | `/morse/stop` | — | — (always 200) |
 
 **`GET /presets`** — lists the configured presets and, per entry, which fields the **current** backend
 can honour. Always **`200`** (an empty list when none are configured); no state change.
@@ -746,6 +749,23 @@ NOAA Weather Radio, limited to those the active radio can reach, and a one-step 
 (case-insensitive). Each entry has `name`, `group`, `frequency` (Hz), `mode`, `receive_only` and `notes`.
 The reply and errors are those of `POST /presets/apply`. On a `receive_only` channel, however the radio
 was tuned there, anything that would transmit is refused: a **`503`** over HTTP, naming the channel.
+
+**`POST /morse`** (ADR 0194) — sends a Morse message and answers once it has gone out. Every field is
+optional: `text` defaults to the call sign and `OK`; `every_hours` (0.25 to 24) repeats it as a beacon;
+`wait_for_clear` (default `true`) makes each repeat wait up to ten minutes for a quiet channel. Text
+without the call sign gets `DE <call sign>` added. The reply, `GET /morse`, `POST /morse/stop` and the
+`morse` event share one shape; the event lacks `default_text`:
+
+```json
+{ "phase": "scheduled", "text": "AE9S OK", "every_hours": 1.0, "wait_for_clear": true, "next_at": 1798300800.0,
+  "last_sent_at": 1798297200.0, "problem": null, "default_text": "AE9S OK" }
+```
+
+`phase` is `idle`, `sending`, `sent`, `scheduled`, `waiting`, `skipped`, `failed` or `stopped`. `problem`
+says why the last repeat did not go out. **`422`** for characters without a Morse code, a message over a
+minute, or an interval out of range; **`409`** with no call sign set, during a scan, while someone
+transmits, or while a message or beacon is already running; **`503`** when the radio refuses to key up.
+**`POST /morse/stop`** ends either at once. A restart or a backend switch ends a beacon.
 
 **`POST /mode`** — body `{"mode": "FM" | "NFM"}`, case-insensitive. Sets the channel **bandwidth**,
 wide (`FM`) or narrow (`NFM`), returns the full `RadioStatus` and pushes a `status` event. The value
@@ -1396,6 +1416,7 @@ Event taxonomy:
 | `ptt` | `{"on": <bool>}` | PTT keys/unkeys (REST `/ptt` or streaming TX) |
 | `scan` | `{"phase", "frequency", "channel"}` | scan progress: `scanning`/`active`/`dwelling`/`resumed` from the engine, `stopped` when the background runner tears the scan down (ADR 0028) |
 | `rx` | `{"active": <bool>}` | squelch opens/closes (a signal-aware gate; inert under `squelch = "off"`) |
+| `morse` | the `/morse` block, see `POST /morse` | a Morse message or beacon changed state (ADR 0194) |
 | `arbiter` | `{"mode": "idle"｜"receiving"｜"transmitting"}` | duplex arbiter mode transitions |
 | `session` | `{"phase", ...}` | controller session lifecycle (open/close, forced ID); `tx_failed` carries `{"what", "reason"}` when a station-keying call **raised** — the radio refused its own PTT path, the audio device died (ADR 0151) |
 | `auth` | `{"result": "accepted"｜"rejected"}` | an over-RF auth attempt — **the result only, never the code** |

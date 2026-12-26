@@ -174,6 +174,16 @@ class EventLog:
                 record["service"] = data["service"]
             return record
 
+        if event.type == "morse":
+            # What went out, or why a repeat did not (ADR 0194). The rest is live state for the UI.
+            phase = data.get("phase")
+            if phase not in ("sent", "skipped", "failed"):
+                return None
+            record = {"ts": now, "type": f"morse_{phase}", "text": data.get("text")}
+            if phase != "sent":
+                record["reason"] = data.get("problem")
+            return record
+
         if event.type == "arbiter":
             record = {"ts": now, "type": "arbiter_mode"}
             if data.get("mode") is not None:

@@ -41,6 +41,8 @@ export function reduceStatus(prev, { type, data }) {
               ? false
               : prev.sessionOpen,
       };
+    case "morse":
+      return { ...prev, morse: data };
     case "arbiter":
       return { ...prev, arbiter: data.mode };
     case "link":

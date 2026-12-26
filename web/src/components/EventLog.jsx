@@ -24,6 +24,8 @@ function summarize(type, data) {
       return data.service ?? "—";
     case "rx":
       return data.active ? "signal (squelch open)" : "channel clear";
+    case "morse":
+      return [data.phase, data.text, data.problem].filter(Boolean).join(" · ");
     case "arbiter":
       return data.mode;
     default:

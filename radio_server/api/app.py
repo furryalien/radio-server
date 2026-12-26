@@ -26,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
+import anyio.from_thread
 from fastapi import (
     APIRouter,
     Depends,
@@ -83,6 +84,7 @@ from ..services import (
     load_id_mode,
 )
 from ..services.plugin import PLUGINS, ServicePlugin
+from ..beacon import Beacon, MorseError, compose_message
 from ..eventlog import EventLog, JsonlSink, ThreadedSink, load_log_path
 from ..recording import Recorder, build_recorder, build_tx_recorder, load_record_enabled
 from ..rx import (
@@ -308,6 +310,14 @@ class PresetApplyBody(BaseModel):
     """Apply a named channel preset (ADR 0115): ``{"name": "2m Simplex"}``."""
 
     name: str
+
+
+class MorseBody(BaseModel):
+    """Send a Morse message, optionally repeating it (ADR 0194)."""
+
+    text: str | None = Field(default=None, max_length=200)
+    every_hours: float | None = Field(default=None, ge=0.25, le=24, allow_inf_nan=False)
+    wait_for_clear: bool = True
 
 
 class PowerBody(BaseModel):
@@ -725,6 +735,7 @@ def create_app(
                         "dstar: boot auto-link to %r failed", dstar_reflector, exc_info=True
                     )
         yield
+        await app_.state.beacon.stop()
         # Stop the D-STAR link first (mirrors the Mumble disconnect) so its rx demand and vocoder are
         # released before the pump/holder teardown. `stop()` is idempotent.
         if app_.state.dstar_bridge is not None:
@@ -1665,6 +1676,9 @@ def create_app(
     @api.post("/ptt")
     def set_ptt(body: PttBody) -> dict:
         radio.ptt(body.on)
+        if not body.on and app.state.beacon.state()["phase"] == "sending":
+            # Un-keyed from under a Morse message, whose next step would key up again (ADR 0194).
+            anyio.from_thread.run(app.state.beacon.stop)
         # A semantic `ptt` event (the state that changed) followed by a fresh status snapshot
         # (its full effect) — a client can act on either.
         hub.publish(Event(type="ptt", data={"on": body.on}))
@@ -2045,6 +2059,107 @@ def create_app(
         return await _tune_to(
             Preset(name=channel.name, frequency=channel.frequency, mode=channel.mode)
         )
+
+    # --- Morse message and beacon (ADR 0194) ----------------------------------------------
+
+    async def _key_morse(frame: AudioFrame) -> None:
+        # A talker like any other: the slot, `TxSession`, the time-out timer and the ledger all apply.
+        # No `station_id`, because the message itself carries the callsign.
+        if not tx_slot.try_acquire("morse"):
+            raise RadioBusy("someone is transmitting; try again when they finish")
+        try:
+            session = TxSession(
+                radio,
+                idle_timeout=app.state.tx_idle_timeout,
+                arbiter=arbiter,
+                on_key=lambda on: hub.publish(Event(type="ptt", data={"on": on})),
+                recorder=app.state.tx_recorder or tx_null_recorder,
+            )
+            try:
+                await await_tx_ready(radio)
+                # Un-keying discards what the sound card has not played, and the backend queued its
+                # lead-in ahead of us, so end with that much silence plus a margin.
+                second = CANONICAL_FORMAT.rate * CANONICAL_FORMAT.frame_bytes
+                lead = getattr(radio, "_lead_bytes", None)
+                tail = (second if lead is None else lead) + second // 2
+                await app.state.beacon.play(session.feed, frame.samples + bytes(tail))
+            finally:
+                session.close()
+                hub.publish(status_event(radio))
+        finally:
+            tx_slot.release()
+
+    def _beacon_channel() -> tuple:
+        now = radio.status()
+        return now.frequency, now.tx_frequency
+
+    def _transmitter_in_use() -> bool:
+        return tx_slot.occupied or arbiter.transmitting
+
+    @contextlib.asynccontextmanager
+    async def _hearing():
+        # The squelch is only measured while the receiver is being read, and nobody may be listening.
+        await _acquire_rx()
+        try:
+            yield lambda: rx_pump.active or radio.status().busy
+        finally:
+            await _release_rx()
+
+    app.state.beacon = Beacon(
+        key=_key_morse,
+        channel=_beacon_channel,
+        in_use=_transmitter_in_use,
+        scanning=lambda: scan_runner.running,
+        hearing=_hearing,
+        on_change=lambda state: hub.publish(Event(type="morse", data=state)),
+    )
+
+    def _morse_state() -> dict:
+        callsign = getattr(app.state.streaming_id, "callsign", None)
+        return {
+            **app.state.beacon.state(),
+            "default_text": f"{callsign} OK" if callsign else None,
+        }
+
+    @api.get("/morse")
+    def get_morse() -> dict:
+        return _morse_state()
+
+    @api.post("/morse")
+    async def send_morse(body: MorseBody) -> dict:
+        callsign = getattr(app.state.streaming_id, "callsign", None)
+        if not callsign:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="set your call sign in Settings first; every message must carry it",
+            )
+        try:
+            text, frame = compose_message(
+                f"{callsign} OK" if body.text is None else body.text,
+                callsign,
+                wpm=scan_settings.get("station.cw_wpm"),
+                tone_hz=scan_settings.get("station.cw_tone_hz"),
+                limit_s=min(60.0, _stale_after_s() * 0.8),
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            ) from exc
+        try:
+            await app.state.beacon.start(
+                text,
+                frame,
+                every_s=None if body.every_hours is None else body.every_hours * 3600,
+                wait_for_clear=body.wait_for_clear,
+            )
+        except MorseError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        return _morse_state()
+
+    @api.post("/morse/stop")
+    async def stop_morse() -> dict:
+        await app.state.beacon.stop()
+        return _morse_state()
 
     @api.post("/power")
     def set_power(body: PowerBody) -> dict:
@@ -2517,6 +2632,8 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         # The atomic swap (ADR 0076). On failure the holder has already rolled back to the previous
         # working radio — surface 503 and leave the running config untouched (nothing persisted).
+        # A beacon belongs to the radio and channel it was started on (ADR 0194).
+        await app.state.beacon.stop()
         try:
             await holder.rebuild(new_settings)
         except Exception as exc:
