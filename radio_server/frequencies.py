@@ -24,7 +24,20 @@ class CommonFrequency:
 
 _WEATHER = "NOAA Weather Radio"
 _HAM = "Amateur"
+_BEACONS = "Beacons"
 _OTHER = "Other services"
+
+_SAR_NOTE = "Search-and-rescue beacon (Cospas-Sarsat): half-second data bursts, about 50 s apart"
+_FED_LOW = (163.4, 163.6, 163.8, 164.0, 164.85, 165.8, 166.425, 166.65, 167.2, 167.8)
+_FED_SHARED = (163.1, 168.35, 408.4, 409.05)
+
+
+def _federal(name: str, mhz: tuple[float, ...], notes: str) -> tuple[CommonFrequency, ...]:
+    return tuple(
+        CommonFrequency(f"{name} {n}", _BEACONS, round(f * 1e6), mode="NFM", notes=notes)
+        for n, f in enumerate(mhz, 1)
+    )
+
 
 COMMON_FREQUENCIES: tuple[CommonFrequency, ...] = (
     # The channel numbers printed on weather receivers, which are not in frequency order.
@@ -42,6 +55,13 @@ COMMON_FREQUENCIES: tuple[CommonFrequency, ...] = (
     # Inside amateur bands, but voice does not belong on either.
     CommonFrequency("APRS", _HAM, 144_390_000, notes="Data bursts, not voice"),
     CommonFrequency("ISS downlink", _HAM, 145_800_000, notes="Heard only while the station is overhead"),
+    CommonFrequency("SAR B", _BEACONS, 406_025_000, mode="NFM", notes=_SAR_NOTE),
+    CommonFrequency("SAR C", _BEACONS, 406_028_000, mode="NFM", notes=_SAR_NOTE),
+    CommonFrequency("SAR F", _BEACONS, 406_037_000, mode="NFM", notes=_SAR_NOTE),
+    CommonFrequency("SAR G", _BEACONS, 406_040_000, mode="NFM", notes=_SAR_NOTE),
+    CommonFrequency("SAR 406.050", _BEACONS, 406_050_000, mode="NFM", notes=_SAR_NOTE),
+    *_federal("Fed low-power", _FED_LOW, "Federal low-power channel; any use, not only beacons"),
+    *_federal("Fed shared", _FED_SHARED, "Federal itinerant channel; any use, not only beacons"),
     CommonFrequency("Marine 16", _OTHER, 156_800_000, notes="Distress and calling"),
     CommonFrequency("MURS 4", _OTHER, 154_570_000, notes="Blue dot"),
     CommonFrequency("MURS 5", _OTHER, 154_600_000, notes="Green dot"),
@@ -53,15 +73,23 @@ COMMON_FREQUENCIES: tuple[CommonFrequency, ...] = (
 #: store a frequency as a rounded float.
 _NEAR_HZ = 5_000
 
+#: Satellites listen to all of this for distress beacons, so none of it may be transmitted on, listed
+#: channel or not.
+_DISTRESS_HZ = (406_000_000, 406_100_000)
+
 
 def receive_only_name(hz: int | None) -> str | None:
     """The listed channel at ``hz`` if this server must not transmit there, else ``None``."""
     if hz is None:
         return None
-    return next(
-        (c.name for c in COMMON_FREQUENCIES if c.receive_only and abs(c.frequency - hz) < _NEAR_HZ),
-        None,
+    # The nearest, because the search-and-rescue channels are only 3 kHz apart.
+    nearest = min(
+        (c for c in COMMON_FREQUENCIES if c.receive_only), key=lambda c: abs(c.frequency - hz)
     )
+    if abs(nearest.frequency - hz) < _NEAR_HZ:
+        return nearest.name
+    low, high = _DISTRESS_HZ
+    return "The 406 MHz distress beacon band" if low - _NEAR_HZ < hz < high + _NEAR_HZ else None
 
 
 def tunable(limits: tuple[int, int] | None) -> tuple[CommonFrequency, ...]:

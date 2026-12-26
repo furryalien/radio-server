@@ -125,6 +125,11 @@ and for other well-known frequencies your radio can reach. Weather channels diff
 until you hear one. Channels marked **RX** are receive only: the server will not transmit there, whether
 from Talk, a station ID or a link.
 
+The **Beacons** section holds the 406 MHz search-and-rescue channels and some federal channels, all receive
+only. Rescue beacons send a half-second data burst about every 50 seconds, and only in an emergency or a
+test, so expect silence. The server refuses to transmit anywhere from 406.0 to 406.1 MHz, because
+satellites listen there for distress calls.
+
 ### Morse message and beacon
 
 The **Morse message** card sends a message in Morse on the channel the radio is on. It starts as your call

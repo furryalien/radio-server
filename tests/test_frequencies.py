@@ -31,13 +31,27 @@ def test_the_list_is_sound():
 
 
 def test_only_what_the_radio_can_reach_is_offered():
-    assert {c.name for c in tunable((400_000_000, 480_000_000))} == {"70 cm calling", "FRS 1", "GMRS 20"}
+    assert {c.name for c in tunable((400_000_000, 480_000_000)) if c.group != "Beacons"} == {
+        "70 cm calling", "FRS 1", "GMRS 20"}
+    assert "SAR B" not in {c.name for c in tunable((134_000_000, 174_000_000))}
     assert tunable(None) == COMMON_FREQUENCIES
 
 
 def test_near_a_receive_only_channel_counts_as_on_it():
     assert receive_only_name(WX1 + 3) == receive_only_name(WX1 - 4_999) == "WX1"
     assert receive_only_name(146_520_000) is None and receive_only_name(None) is None
+
+
+def test_the_distress_beacon_band_is_never_transmitted_on():
+    assert receive_only_name(406_025_000) == "SAR B" and receive_only_name(406_028_000) == "SAR C"
+    # All of it, not only the listed channels.
+    for hz in range(406_000_000, 406_100_001, 1_000):
+        assert receive_only_name(hz)
+    assert receive_only_name(406_200_000) is None
+    radio = MockRadio()
+    radio.set_frequency(406_070_000)
+    with pytest.raises(RadioUnavailable, match="distress"):
+        radio.ptt(True)
 
 
 # --- the transmitter -------------------------------------------------------------------------

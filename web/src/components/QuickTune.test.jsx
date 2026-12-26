@@ -45,6 +45,8 @@ describe("Talk on a receive-only channel", () => {
     expect(receiveOnlyChannel(LIST, { frequency: 146_520_000, tx_frequency: 162_550_003 })).toBe(WX1);
     expect(receiveOnlyChannel(LIST, { frequency: 146_520_000 })).toBeNull();
     expect(receiveOnlyChannel(LIST, {})).toBeNull();
+    const sar = [406_025_000, 406_028_000].map((frequency) => ({ frequency, receive_only: true }));
+    expect(receiveOnlyChannel(sar, { frequency: 406_028_000 })).toBe(sar[1]);
   });
 
   it("is off and says why, but Talk on Mumble is not", () => {

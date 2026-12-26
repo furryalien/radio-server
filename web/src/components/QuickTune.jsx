@@ -12,7 +12,10 @@ const mhz = (hz) => (hz / 1e6).toFixed(4);
 export function receiveOnlyChannel(frequencies, state) {
   const tx = state?.tx_frequency ?? state?.frequency;
   if (tx == null) return null;
-  return frequencies.find((f) => f.receive_only && Math.abs(f.frequency - tx) < 5000) ?? null;
+  const off = (f) => Math.abs(f.frequency - tx);
+  return (
+    frequencies.filter((f) => f.receive_only && off(f) < 5000).sort((a, b) => off(a) - off(b))[0] ?? null
+  );
 }
 
 export default function QuickTune({ client, frequencies, state, onAuthError, onUnsupported }) {

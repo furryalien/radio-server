@@ -21,6 +21,10 @@ either; F4HWN's default band plan transmits on 137-174 MHz.
   so the server reads it at start, and again before the first key-up if the radio was off. It writes
   nothing. As with any read, the radio then will not transmit for about six seconds.
 
+- **Added 2026-12-26: a Beacons group**, at the operator's request: five 406 MHz search-and-rescue channels
+  and fourteen federal ones, receive-only. The refusal covers all of 406.0-406.1 MHz, listed or not,
+  because a transmission there can look like a distress call.
+
 ## Consequences
 
 There is no override, so someone licensed for GMRS cannot use the listed GMRS or FRS channels through

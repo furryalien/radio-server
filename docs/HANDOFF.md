@@ -1,6 +1,12 @@
 # Handoff
 
-## A Morse message and beacon (2026-12-26, latest)
+## A Beacons section in Common frequencies (2026-12-26, latest)
+
+ADR 0193 (amended), branch `adr-0187-hardening-review`. Five 406 MHz search-and-rescue channels and
+fourteen federal ones, all receive-only. Nothing may key up anywhere in 406.0-406.1 MHz. The operator tried
+it on a UV-K5 and reports it works.
+
+## A Morse message and beacon (2026-12-26)
 
 ADR 0194, branch `adr-0187-hardening-review`. A **Morse message** card sends the call sign and OK, or any
 text, and can repeat it every 0.25 to 24 hours. Policy is in `radio_server/beacon.py`; it keys through
